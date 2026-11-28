@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # R5-12: disposable Compose stack, real k6 through Nginx, API stop/rejoin, one/three comparison and DB budgets.
-# Linux/WSL; Docker, .NET 10, jq and curl. Never operates on the developer's Compose project or its data.
+# Linux/WSL or Git Bash on Windows; Docker, .NET 10, jq and curl. Uses a disposable Compose project and data.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 for tool in docker dotnet jq curl; do command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }; done
@@ -108,8 +108,17 @@ sample() {
 sample >"$RESULTS/connections.txt" & sampler=$!
 k6_run() {
   local label=$1 mode=$2 expected=$3 duration=${4:-15s}
-  docker run --rm --name "$PROJECT-k6" --network "$network" -u "$(id -u):$(id -g)" \
-    -v "$PWD/perf/scalability.js:/scripts/scalability.js:ro" -v "$RESULTS:/results" \
+  local script_source="$PWD/perf/scalability.js" results_source="$RESULTS"
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      script_source=$(cygpath -m "$script_source")
+      results_source=$(cygpath -m "$results_source")
+      ;;
+  esac
+  # Pass Windows host paths explicitly and preserve Linux paths inside the container.
+  MSYS_NO_PATHCONV=1 docker run --rm --name "$PROJECT-k6" --network "$network" -u "$(id -u):$(id -g)" \
+    --mount "type=bind,source=$script_source,target=/scripts/scalability.js,readonly" \
+    --mount "type=bind,source=$results_source,target=/results" \
     -e API_URL=http://nginx -e MODE="$mode" -e LABEL="$label" -e EXPECT_INSTANCES="$expected" \
     -e RATE="${RATE:-100}" -e DURATION="$duration" -e COMMIT="$(git rev-parse HEAD)" \
     grafana/k6:2.3.0 run --quiet /scripts/scalability.js >"$RESULTS/$label.txt" 2>&1
