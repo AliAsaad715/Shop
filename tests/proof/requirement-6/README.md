@@ -1,0 +1,87 @@
+# Requirement 6 proof kit
+
+## R6-01: baseline the running R5 stack
+
+Run from Linux, WSL with Docker integration, or Git Bash on Windows. Required: Docker Engine in Linux-container
+mode, Docker Compose v2+, Git, Bash 4+, curl and jq. The Dockerfiles build .NET and Go inside containers; a host
+.NET or Go SDK is not required. Initialize the pinned warehouse first:
+
+```bash
+git submodule update --init warehouse
+bash tests/proof/requirement-6/baseline-checks.sh
+```
+
+From Windows PowerShell, select Git Bash explicitly; plain `bash` can resolve to the Windows/WSL launcher:
+
+```powershell
+& 'C:\Program Files\Git\bin\bash.exe' tests/proof/requirement-6/baseline-checks.sh
+```
+
+The runner builds the repository's API, worker and warehouse Dockerfiles and extends the existing `compose.yaml`
+with run-specific image names. It starts three APIs and three workers, Nginx, the explicit migrator, PostgreSQL,
+Redis, RabbitMQ, SeaweedFS, the warehouse and its database, and Mailpit. Read routing stays off; the optional
+database replica and tools profile stay off. An empty env file and explicit demo settings prevent the developer's
+`.env`, SMTP account or Compose profiles from changing the run. Mail always goes to Mailpit.
+
+Every run uses a unique `shop-r6-01-*` project, images, network and volumes, plus automatically assigned host ports.
+The default API trust/network subnet is `172.30.60.0/24`. If Docker reports overlap with another network, choose
+an unused subnet and rerun:
+
+```bash
+BASELINE_NETWORK_SUBNET=172.30.61.0/24 bash tests/proof/requirement-6/baseline-checks.sh
+```
+
+The runner captures the existing `shop` container IDs/states before starting and after cleanup. It never targets
+that project with start, stop, migration or deletion commands. On success, failure or interruption it collects
+diagnostics before removing only this run's containers, volumes, networks and application image tags. Shared
+base images and the developer's stack remain in place. If Docker itself stops during cleanup, `cleanup.txt`
+identifies the failure; the report retains the exact disposable project name for recovery.
+
+### Completion checks
+
+1. The warehouse checkout matches Shop's pinned gitlink and has no local changes. The migrator exits successfully
+   before all three API replicas and all three workers start. The API replicas publish no host ports.
+2. Direct `/health` probes return `200`, `Healthy`, and the matching `X-Instance` on each API. Through Nginx,
+   `/health` is Healthy, `/docs` returns `200`, and sixty product reads include all three replica names. Equal
+   shares are not required by least connections; these reads are a baseline smoke check, not a load benchmark.
+3. Six application broker connections identify the active vhost. The live durable quorum email queue has three
+   manual-ACK consumers, prefetch one, delivery limit four, reject-publish overflow and at-least-once dead lettering.
+   The runner records ordinary and operator policies, effective policy values, message and byte capacity, and
+   before/after ready and unacknowledged counters. Missing statistics are not treated as zero.
+4. One new customer places one order through Nginx for one seeded Cotton T-Shirt. The response is `201`.
+   The warehouse reservation uses that order ID, contains exactly one unit, and available stock decreases by one.
+   A successful gRPC Reserve log carries the same order ID.
+5. That order's single `order.placed` outbox row is published and its message ID is recorded in
+   `notifications.processed_messages`. Mailpit receives one confirmation for the unique recipient with the expected
+   order subject. A worker container logs successful confirmation of that order. The email queue drains and the
+   DLQ remains empty. Async completion checks poll for up to sixty seconds; Compose readiness allows 300 seconds
+   after image building.
+
+The runner exits `0` only if every check, project cleanup and existing-stack preservation check passes. Otherwise
+it exits `1` with the failed stage and reason. Docker unavailability is a failed prerequisite, never a skipped pass.
+
+### Evidence
+
+Each run creates `artifacts/requirement-6/r6-01/<UTC-run-id>/`. Set `RESULTS_DIR` to change the parent folder;
+the run ID is always appended, so previous evidence is retained. Paths with spaces are supported.
+
+| Artifact | Purpose |
+| --- | --- |
+| `baseline.json`, `summary.txt`, `checks.jsonl` | Overall result, reason, UTC range, individual checks and consolidated evidence |
+| `provenance.json`, `images.json`, `compose-shape.json` | Shop/warehouse commits, dirty-worktree description, Engine/Compose versions, image IDs/digests and configuration shape |
+| `services.json`, `replicas.json`, `distribution.json` | Container state/start order, private API health and per-replica read counts |
+| `rabbitmq.json`, `connections.json`, `policies.json`, `operator-policies.json`, `consumers.json` | Active vhost, queue arguments/effective limits, consumer settings and before/after queue state |
+| `order.json`, `reservation.json`, `outbox.json`, `inventory-reserve.jsonl`, `worker-delivery.json`, `mailpit.json` | One order's existing database and log evidence through to Mailpit |
+| `shop-before.json`, `shop-after.json`, `build.log`, `startup.txt`, `compose.log`, `cleanup.txt` | Environment preservation and build/runtime/cleanup diagnostics, including failed runs |
+
+Artifacts are ignored by Git. Authentication responses, JWTs, credentials, full container environments and full
+resolved Compose configuration are not saved. Runtime logs redact the run's generated signing/storage secrets,
+customer password and access token. Mail evidence contains message metadata, not email content. R6-09 adds the
+separate requirement-wide privacy proof.
+
+The report distinguishes **delivery limit** from **queue capacity**. Four failed redeliveries do not mean a
+four-message queue. Inspect queue arguments and effective policies for actual capacity, as described in
+[RabbitMQ's queue length documentation](https://www.rabbitmq.com/docs/maxlength). R6-01 does not install a
+30-message demo limit or derive a production alert threshold from one order.
+
+See [the baseline handoff](../../../docs/requirement-6/baseline.md) for the latest verified run and inputs to later tasks.
