@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Shop.Api\Shop.Api.csproj" />
     <Compile Include="..\TestInfrastructure\RedisTestServer.cs" Link="RedisTestServer.cs" />
+    <None Include="..\..\deploy\nginx\default.conf" Link="nginx\default.conf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

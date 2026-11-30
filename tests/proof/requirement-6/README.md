@@ -85,3 +85,21 @@ four-message queue. Inspect queue arguments and effective policies for actual ca
 30-message demo limit or derive a production alert threshold from one order.
 
 See [the baseline handoff](../../../docs/requirement-6/baseline.md) for the latest verified run and inputs to later tasks.
+
+## R6-02: API request metrics
+
+The [metrics contract and test coverage](../../../docs/requirement-6/api-metrics.md) document the counter,
+duration histogram, API-only scope and private scrape endpoint. Run the focused real-host/container checks with:
+
+```bash
+dotnet test tests/Shop.Api.IntegrationTests --filter 'FullyQualifiedName~ApiMetricsTests|FullyQualifiedName~MetricsIngressTests' \
+  --logger 'trx;LogFileName=r6-02-metrics.trx' --results-directory artifacts/requirement-6/r6-02
+```
+
+Requires the .NET SDK from `global.json` and Docker. The tests reuse the existing isolated database/broker fixture,
+create three real API hosts and start a disposable `nginx:1.30.7-alpine` container for ingress checks. The full API
+integration suite also runs these tests. Re-run `baseline-checks.sh` after the change to verify the real Compose
+order/inventory/outbox/email path; its six original completion checks retain their R6-01 meaning.
+
+The current R6-02 verification record includes a local package-feed build workaround for Docker NuGet download
+failures. See the metrics document for the exact result and build limitation; production Dockerfiles are unchanged.
