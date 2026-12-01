@@ -1,6 +1,7 @@
 using Shop.Api.Docs;
 using Shop.Api.Instances;
 using Shop.Api.LivePages;
+using Shop.Api.Monitoring;
 using Shop.Api.Routing;
 using Shop.Api.Security;
 using Shop.Messaging;
@@ -49,6 +50,7 @@ builder.Services.AddVersionedApiDocs();
 builder.Services.AddHealthChecks();
 builder.Services.AddBrowserSecurity();
 builder.Services.AddReverseProxyHeaders();
+builder.Services.AddApiMetrics();
 
 await using var app = builder.Build();
 
@@ -96,6 +98,8 @@ if (app.Environment.IsDevelopment())
     app.UseDbQueryCountHeader();
 }
 
+// Wrap exception mapping: measure the final HTTP status once, including handled failures (R6-02).
+app.UseApiMetrics();
 app.UseExceptionHandler();
 app.UseHttpsRedirection();
 app.UseStatusCodePages();
@@ -110,6 +114,7 @@ app.UseAuthorization();
 app.UseProductUploads();
 
 app.MapHealthChecks("/health").AllowAnonymous();
+app.MapApiMetrics();
 app.MapApiDocs();
 app.MapProductImages();
 app.MapNotificationsEndpoints();
