@@ -154,6 +154,7 @@ export JWT_SIGNING_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images
 export S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export API_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
+export PROMETHEUS_PORT=0
 export MAILPIT_UI_PORT=0 MAILPIT_SMTP_PORT=0 EMAIL_PROVIDER=Mailpit EMAIL_FROM='Shop <orders@shop.local>'
 export SMTP_HOST=unused.invalid SMTP_PORT=587 SMTP_SECURITY=StartTls SMTP_USER='' SMTP_PASSWORD=''
 export ADMIN_EMAIL=admin@shop.local ADMIN_PASSWORD='R6-Admin-Pass-123!' DEMO_SEED_ENABLED=true

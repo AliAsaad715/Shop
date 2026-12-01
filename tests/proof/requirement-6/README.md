@@ -103,3 +103,64 @@ order/inventory/outbox/email path; its six original completion checks retain the
 
 The current R6-02 verification record includes a local package-feed build workaround for Docker NuGet download
 failures. See the metrics document for the exact result and build limitation; production Dockerfiles are unchanged.
+
+## R6-03: Prometheus collection
+
+The [collection contract](../../../docs/requirement-6/metric-collection.md) documents the pinned Prometheus image,
+default Compose service, four scrape targets, private exporters and persistent storage. Run:
+
+```bash
+bash tests/proof/requirement-6/collection-checks.sh
+```
+
+From Windows PowerShell:
+
+```powershell
+& 'C:\Program Files\Git\bin\bash.exe' tests/proof/requirement-6/collection-checks.sh
+```
+
+Requires Docker Engine in Linux-container mode, Compose v2+, Bash 4+, Git, curl, jq, the SDK selected by
+`global.json`, and the initialized, clean warehouse at Shop's pinned commit. The runner publishes Shop.Api
+and Shop.Worker on the host, builds their checked-in Dockerfile runtime stages, and builds the warehouse from
+its Dockerfile. The tracked application Dockerfiles are unchanged. Network access is needed for uncached
+packages and images.
+
+The isolated project starts the default deployment, including three API replicas and three workers, using
+Mailpit, its own volume/network/image names and automatically assigned host ports. It does not inherit `.env`,
+SMTP credentials or Compose profiles. Set `COLLECTION_NETWORK_SUBNET` if `172.30.61.0/24` overlaps another
+Docker network. `RESULTS_DIR` changes the output parent; every run appends a unique UTC run ID.
+
+Completion requires:
+
+1. Valid `promtool` and Compose configuration, a collector with no profile or target dependencies, a loopback-only
+   UI and no public API or broker exporter port. The isolated stack is Healthy; all six application connections use `/`.
+2. Exactly four healthy scrape targets within 90 seconds, correct job/replica labels and the expected direct URLs.
+   Both ready and unacknowledged series for `email.order-confirmation` must exist with real `0` values.
+3. Sixty successful product reads reach every replica. Each replica's `2xx` counter and duration histogram count
+   become positive and all nine classic histogram buckets are collected. Nginx `/metrics` returns `404`.
+4. Stopping api2 changes its `up` to `0` while the other APIs and broker remain at `1`; its static target stays
+   present. Restarting api2 restores `up=1` with its original labels.
+5. Recreating the Prometheus container preserves the named volume and the exact samples queried at a saved
+   historical timestamp. All four targets become healthy again.
+6. Cleanup removes only the run's containers, volumes, network and application image tags. The pre-existing
+   `shop` container IDs/states must match the initial snapshot.
+
+Evidence is saved in `artifacts/requirement-6/r6-03/<UTC-run-id>/`:
+
+| Artifact | Purpose |
+| --- | --- |
+| `collection.json`, `summary.txt`, `checks.jsonl` | Consolidated result, failure reason, checks, UTC range and cleanup status |
+| `provenance.json`, `images.json`, `prometheus.yml`, `promtool.txt`, `compose-shape.json` | Source/SDK/image identity, validated scrape configuration and safe Compose shape |
+| `services.json`, `connections.json`, `distribution.json` | Deployment layout, live vhost and per-replica read counts |
+| `targets-initial.json`, `targets-down.json`, `up-*.json`, `broker-up-*.json` | Live targets and availability before/during/after the outage and collector recreation |
+| `queue.json`, `queue-ready.json`, `queue-unacked.json`, `counters.json`, `histogram-*.json` | Named queue series and ingested application samples |
+| `history-before.json`, `history-after.json`, `persistence.json` | Historical query timestamp/results and collector/volume identity |
+| `publish-*.txt`, `*.runtime.Dockerfile`, `build-*.txt`, `startup.txt`, `compose.log`, `cleanup.txt`, `shop-*.json` | Build/runtime/cleanup diagnostics and existing-stack preservation |
+
+The runner exits `0` only after all checks and cleanup pass. Failure or interruption captures diagnostics before
+removing the run's project. Artifacts are ignored by Git; full environments, authentication responses and resolved
+Compose secrets are not saved. Runtime logs redact the generated signing/storage secrets. Temporary configuration
+and response files are removed; the printed scratch folder retains only publish outputs for diagnosis.
+
+The observability workflow performs the same real proof and uploads evidence for 14 days. The R5 full-stack
+runners and `baseline-checks.sh` now set `PROMETHEUS_PORT=0` so they can coexist with a regular collector on `9090`.

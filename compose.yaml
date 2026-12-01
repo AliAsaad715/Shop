@@ -166,6 +166,27 @@ services:
       - api2
       - api3
 
+  # R6-03: collect directly from the three APIs and RabbitMQ, independently of their readiness.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
   # The email worker (task R4-03): consumes order confirmations from RabbitMQ in its own container, so stopping it
   # never touches the API, and the emails wait in the queue meanwhile. The migrator prepares its notifications schema.
   # Three of them share the queue (task R5-03): RabbitMQ gives each message to one. These act on all three:
@@ -225,6 +246,9 @@ services:
   # RABBITMQ_USER and RABBITMQ_PASSWORD. The app declares the exchanges and queues itself when it connects.
   rabbitmq:
     image: rabbitmq:4.3.7-management-alpine
+    # rabbitmq_prometheus is already enabled. Only containers on this network can scrape it.
+    expose:
+      - "15692"
     # RabbitMQ keeps its data under its node name, rabbit@<hostname>. A fixed hostname keeps that name when the
     # container is re-created, so the volume's queues and messages are found again
     hostname: rabbitmq
@@ -420,3 +444,4 @@ volumes:
   seaweedfs-data:
   inventory-db-data:
   rabbitmq-data:
+  prometheus-data:
