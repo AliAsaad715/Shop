@@ -12,8 +12,8 @@ one independent collector registry. There are no static shared counters or addit
 
 The histogram has no application labels. Before the first business request its buckets, count and sum are zero;
 initialization does not add a synthetic observation. `job="shop-api"` and the stable `replica` labels belong to
-the future R6-03 scrape configuration, not the application. Request IDs, order IDs, raw paths and query strings
-never become metric labels.
+the [R6-03 scrape configuration](metric-collection.md), not the application. Request IDs, order IDs, raw paths
+and query strings never become metric labels.
 
 Only `/api` and its descendant paths are counted, using case-insensitive segment matching. This includes auth,
 products, orders and API routing/validation/authentication/authorization errors. `/apiculture` is not an API path.
@@ -32,8 +32,9 @@ the private targets are `http://api1:8080/metrics`, `http://api2:8080/metrics`, 
 The APIs still publish no host ports. For a direct local `dotnet run`, use that API's own listening address.
 
 Nginx returns `404` before proxying `/metrics`, case variants, trailing slashes and descendants. Query strings do
-not bypass this rule. Access through the public Nginx URL is intentionally not the scrape path. Prometheus,
-Grafana, alerting, worker instrumentation and correlation propagation remain in their subsequent tasks.
+not bypass this rule. Access through the public Nginx URL is intentionally not the scrape path. R6-03 adds
+Prometheus collection; Grafana, alerting, worker instrumentation and correlation propagation remain in their
+subsequent tasks.
 
 ## Verification
 

@@ -19,6 +19,11 @@ Run `docker compose up --build`. The local HTTP demo is available at
 `http://localhost:8080/docs`, through Nginx in front of three API instances (task R5-03). Keep `.env`, signing keys
 and certificates out of Git.
 
+Prometheus starts with the default Compose deployment at `http://localhost:9090` (loopback only;
+`PROMETHEUS_PORT` changes the port). It collects the three APIs and RabbitMQ and retains samples for 15 days
+in its own volume. See [R6-03 metric collection](docs/requirement-6/metric-collection.md) for targets, queries
+and the isolated verification runner.
+
 For local HTTPS, start PostgreSQL with `docker compose up -d postgres`, configure a trusted
 .NET development certificate with `dotnet dev-certs https --trust`, and run:
 

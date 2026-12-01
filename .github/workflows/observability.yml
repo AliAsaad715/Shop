@@ -1,0 +1,48 @@
+name: Requirement 6 metric collection
+
+on:
+  pull_request:
+    paths:
+      - compose.yaml
+      - .env.example
+      - deploy/observability/**
+      - src/Shop.Api/Monitoring/**
+      - src/Shop.Api/Program.cs
+      - src/Shop.Api/Shop.Api.csproj
+      - Directory.Packages.props
+      - tests/proof/requirement-6/**
+      - .github/workflows/observability.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Shell syntax
+        run: |
+          bash -n tests/proof/requirement-6/collection-checks.sh
+          bash -n tests/proof/requirement-6/baseline-checks.sh
+          bash -n tests/proof/requirement-5/compose-checks.sh
+          bash -n tests/proof/requirement-5/scalability-checks.sh
+      - name: Real targets, zero queue, replica recovery and durable history
+        run: bash tests/proof/requirement-6/collection-checks.sh
+      - name: Upload evidence including failed runs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: requirement-6-collection
+          path: artifacts/requirement-6/r6-03/
+          retention-days: 14

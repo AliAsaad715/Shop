@@ -20,6 +20,7 @@ readonly WORK
 export COMPOSE_PROJECT_NAME=$PROJECT COMPOSE_FILE="$PWD/compose.yaml:$WORK/override.yaml"
 export API_PORT=58180 POSTGRES_PORT=55433 REDIS_PORT=56380 RABBITMQ_PORT=55672 RABBITMQ_UI_PORT=55673 \
   MAILPIT_UI_PORT=58025 MAILPIT_SMTP_PORT=51025 REPLICA_PORT=55434
+export PROMETHEUS_PORT=0
 # The proof requires the demo catalog and must always capture mail locally, regardless of the developer's .env.
 export DEMO_SEED_ENABLED=true EMAIL_PROVIDER=Mailpit
 # Isolated credentials, deliberately independent of the developer's object store and .env (R5-07).
