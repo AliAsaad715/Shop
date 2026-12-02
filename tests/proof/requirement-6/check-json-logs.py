@@ -17,7 +17,7 @@ INVENTORY_ALLOWED = CORE | set("method code error_code order_id product_id durat
 PREFIX = re.compile(r"^(api[123]|worker|migrator|inventory)-\d+\s*\|\s*\S+Z\s+(.*)$")
 
 
-def check(run: pathlib.Path, include_inventory: bool = False) -> dict:
+def check(run: pathlib.Path, include_inventory: bool = False, inventory_success_only: bool = False) -> dict:
     services = collections.Counter()
     names = collections.Counter()
     completed = []
@@ -60,7 +60,9 @@ def check(run: pathlib.Path, include_inventory: bool = False) -> dict:
         raise ValueError("Missing application service output")
     if include_inventory and services["inventory"] == 0:
         raise ValueError("Missing actual Go warehouse output")
-    if include_inventory and not all(names[name] > 0 for name in ("InventoryReserved", "InventoryReservationRejected", "InventoryCallFailed")):
+    if include_inventory and names["InventoryReserved"] == 0:
+        raise ValueError("Missing raw Go reservation success output")
+    if include_inventory and not inventory_success_only and not all(names[name] > 0 for name in ("InventoryReservationRejected", "InventoryCallFailed")):
         raise ValueError("Missing raw Go success, refusal or failure output")
     if names["HostListening"] < 3 or names["DatabaseInitializationCompleted"] != 1 or names["DatabaseInitializationStarted"] != 1:
         raise ValueError("Expected three listener events and exactly one migrator initialization")
@@ -73,7 +75,9 @@ def check(run: pathlib.Path, include_inventory: bool = False) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=pathlib.Path, help="A run directory or its results parent")
-    parser.add_argument("--include-inventory", action="store_true", help="Also enforce the Go JSON contract (R6-05)")
+    inventory = parser.add_mutually_exclusive_group()
+    inventory.add_argument("--include-inventory", action="store_true", help="Enforce Go JSON plus success, refusal and failure scenarios (R6-05)")
+    inventory.add_argument("--inventory-success-only", action="store_true", help="Enforce Go JSON and reservation success without requiring R6-05 failure injection (R6-06)")
     args = parser.parse_args()
     run = args.results
     if not (run / "compose.log").is_file():
@@ -82,7 +86,7 @@ def main() -> None:
             parser.exit(1, "No retained Compose log found\n")
         run = candidates[-1]
     try:
-        report = check(run, args.include_inventory)
+        report = check(run, args.include_inventory or args.inventory_success_only, args.inventory_success_only)
     except (ValueError, KeyError, TypeError, OSError) as error:
         parser.exit(1, f"FAILED: {error}\n")
     (run / "runtime-json.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

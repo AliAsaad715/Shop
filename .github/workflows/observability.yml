@@ -89,7 +89,7 @@ jobs:
       - name: Real HTTP to Go, committed outbox, broker outage and worker completion
         run: bash tests/proof/requirement-6/outbox-correlation-checks.sh
       - name: Validate actual application JSON
-        run: python3 tests/proof/requirement-6/check-json-logs.py --include-inventory artifacts/requirement-6/r6-06
+        run: python3 tests/proof/requirement-6/check-json-logs.py --inventory-success-only artifacts/requirement-6/r6-06
       - name: Upload correlation evidence including failures
         if: always()
         uses: actions/upload-artifact@v7
