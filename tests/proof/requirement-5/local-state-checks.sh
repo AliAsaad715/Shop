@@ -84,7 +84,7 @@ initialize_database() {
 }
 
 state() {
-  if grep -q 'Now listening on' "$WORK/api$1.log"; then
+  if jq -Res 'split("\n") | any(.[]; fromjson? | .event == "HostListening")' "$WORK/api$1.log" >/dev/null; then
     echo started
   elif kill -0 "${PIDS[$1]}" 2>/dev/null; then
     echo starting
@@ -257,13 +257,18 @@ wait_for "every queued release to be tried once" 60 untried
 sleep 10 # instances that read a row before the first one saved it are still working through their copy
 shared=0
 while read -r id; do
-  handlers=$(grep -l "Retry 1 failed for warehouse release $id" "$WORK"/api[123].log | wc -l || true)
+  handlers=0
+  for log in "$WORK"/api[123].log; do
+    if jq -Res --arg id "$id" 'split("\n") | any(.[]; fromjson? |
+      .event == "WarehouseReleaseRetryFailed" and .attempt == 1 and .order_id == $id)' "$log" >/dev/null; then
+      handlers=$((handlers + 1))
+    fi
+  done
   if ((handlers > 1)); then shared=$((shared + 1)); fi
 done <<<"$ids"
 say "-> $shared of 20 rows had their first retry run by more than one instance"
-say "first-retry log lines: api1 $(grep -c 'Retry 1 failed for warehouse release' "$WORK/api1.log"), api2" \
-  "$(grep -c 'Retry 1 failed for warehouse release' "$WORK/api2.log"), api3" \
-  "$(grep -c 'Retry 1 failed for warehouse release' "$WORK/api3.log")"
+first_retries() { jq -Rs '[split("\n")[] | fromjson? | select(.event == "WarehouseReleaseRetryFailed" and .attempt == 1)] | length' "$WORK/api$1.log"; }
+say "first-retry log lines: api1 $(first_retries 1), api2 $(first_retries 2), api3 $(first_retries 3)"
 
 step "8. Database connections: the budget"
 say "Postgres max_connections: $(sql -c 'SHOW max_connections'); Npgsql opens up to 100 per instance by default" \

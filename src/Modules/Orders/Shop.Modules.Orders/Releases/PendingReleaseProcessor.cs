@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Shop.Modules.Orders.Data;
 using Shop.Modules.Products.Contracts;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Orders.Releases;
 
@@ -25,7 +26,8 @@ internal sealed class PendingReleaseProcessor(
             catch (InventoryException error)
             {
                 pending.RetryFailed(error.Message, time.GetUtcNow());
-                logger.LogWarning(error, "Retry {Attempt} failed for warehouse release {OrderId}", pending.Attempts, pending.OrderId);
+                logger.LogWarning(ShopLogEvents.WarehouseReleaseRetryFailed, error,
+                    "Retry {Attempt} failed for warehouse release {OrderId}", pending.Attempts, pending.OrderId);
             }
             // Persist each result independently: a later failure must not lose completed releases.
             await db.SaveChangesAsync(ct);

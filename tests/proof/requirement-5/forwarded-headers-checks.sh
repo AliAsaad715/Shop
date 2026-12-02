@@ -61,7 +61,10 @@ api_settings=(--network "$NETWORK" -e ASPNETCORE_ENVIRONMENT=Production \
 docker run --rm --name "$PREFIX-migrator" "${api_settings[@]}" "$IMAGE" --migrate-and-seed \
   >"$WORK/migrator.log" 2>&1 || { cat "$WORK/migrator.log" >&2; fail 'migrator failed'; }
 docker run -d --name "$PREFIX-api1" --network-alias api1 "${api_settings[@]}" "$IMAGE" >/dev/null
-listening() { docker logs "$PREFIX-api1" 2>&1 | grep -q 'Now listening on'; }
+listening() {
+  if [[ $PHASE == before ]]; then docker logs "$PREFIX-api1" 2>&1 | grep -q 'Now listening on';
+  else docker logs "$PREFIX-api1" 2>/dev/null | jq -Res 'split("\n") | any(.[]; fromjson? | .event == "HostListening")' >/dev/null; fi
+}
 wait_for API listening
 docker run -d --name "$PROXY" --network "$NETWORK" --network-alias nginx -p "127.0.0.1:$PORT:80" \
   -v "$PWD/deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.30.7-alpine >/dev/null
@@ -99,10 +102,11 @@ else
   [[ $second == 401 ]] || fail 'the second client shares the first client quota'
   [[ $(login 1 '192.0.2.250') == 429 ]] || fail 'a forged header bypassed the quota'
   docker logs "$PREFIX-api1" >"$WORK/api.log" 2>&1
-  grep -q "partition $client1 " "$WORK/api.log" || fail 'client1 partition was not logged'
-  grep -q "partition $client2 " "$WORK/api.log" || fail 'client2 partition was not logged'
-  ! grep -q "partition $proxy " "$WORK/api.log" || fail 'Nginx was used as the partition'
-  ! grep -q -E 'partition (198\.51\.100|203\.0\.113|192\.0\.2)' "$WORK/api.log" || fail 'forged address was logged as the partition'
+  jq -Rr 'fromjson? | select(.event == "LoginRateLimitPartition") | .client_ip' "$WORK/api.log" | tr -d '\r' >"$WORK/partitions.txt"
+  grep -qxF "$client1" "$WORK/partitions.txt" || fail 'client1 partition was not logged'
+  grep -qxF "$client2" "$WORK/partitions.txt" || fail 'client2 partition was not logged'
+  ! grep -qxF "$proxy" "$WORK/partitions.txt" || fail 'Nginx was used as the partition'
+  ! grep -q -E '^(198\.51\.100|203\.0\.113|192\.0\.2)' "$WORK/partitions.txt" || fail 'forged address was logged as the partition'
   say 'after: quotas are independent, forged headers cannot bypass them, and logs use each real client address'
 fi
 for client in "$client1" "$client2"; do

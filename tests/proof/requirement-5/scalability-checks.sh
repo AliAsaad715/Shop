@@ -145,9 +145,9 @@ sleep 8
 printf 'start api2 %s\n' "$(date -u +%FT%TZ)" >>"$RESULTS/continuity-events.txt"
 restart_at=$(date -u +%FT%TZ)
 docker start "$api2_id" >/dev/null
-listening() { docker logs --since "$restart_at" "$api2_id" 2>&1 | grep 'Now listening on' >/dev/null; }
+listening() { docker logs --since "$restart_at" "$api2_id" 2>/dev/null | jq -Res 'split("\n") | any(.[]; fromjson? | .event == "HostListening")' >/dev/null; }
 wait_for 30 listening
-ready_at=$(docker logs --since "$restart_at" --timestamps "$api2_id" 2>&1 | awk '/Now listening on/{print $1}' | tail -n 1)
+ready_at=$(docker logs --since "$restart_at" "$api2_id" 2>/dev/null | jq -Rr 'fromjson? | select(.event == "HostListening") | .timestamp' | tr -d '\r' | tail -n 1)
 rejoined() {
   # Observe ALL ongoing k6 traffic. A sparse health probe can miss api2 while least_conn sends it other requests.
   first_success=$(docker logs --since "$ready_at" --timestamps "$proxy_id" 2>/dev/null |
@@ -180,7 +180,7 @@ cat "$RESULTS/peak-connections.txt"
 while read -r server peak; do
   [[ $peak =~ ^[0-9]+$ && $peak -le 90 ]] || fail "$server reached $peak client connections, leaving less than the ten-connection headroom"
 done <"$RESULTS/peak-connections.txt"
-dc logs --no-color api1 api2 api3 worker 2>&1 | grep -E '53300|too many clients|too_many_connections' >"$RESULTS/database-errors.txt" || true
+dc logs --no-log-prefix --no-color api1 api2 api3 worker 2>/dev/null | jq -Rc 'fromjson? | select(.error_code == "53300")' >"$RESULTS/database-errors.txt"
 [[ ! -s $RESULTS/database-errors.txt ]] || fail 'database connection exhaustion occurred'
 {
   echo '# Requirement 5 read-load comparison'

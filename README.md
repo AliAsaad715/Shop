@@ -24,6 +24,10 @@ Prometheus starts with the default Compose deployment at `http://localhost:9090`
 in its own volume. See [R6-03 metric collection](docs/requirement-6/metric-collection.md) for targets, queries
 and the isolated verification runner.
 
+API and worker console logs are JSON (R6-04). The API validates or generates `X-Correlation-ID`, returns it
+in the response, and adds it to request-scoped events. See [JSON logging and ingress](docs/requirement-6/json-logging-ingress.md)
+for the field allowlist, examples and verification.
+
 For local HTTPS, start PostgreSQL with `docker compose up -d postgres`, configure a trusted
 .NET development certificate with `dotnet dev-certs https --trust`, and run:
 

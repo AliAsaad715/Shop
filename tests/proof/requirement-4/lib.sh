@@ -3,6 +3,16 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
+# R6-04: application logs are JSON; discard Compose prefixes and diagnostics, never match rendered messages.
+worker_events() { docker compose logs --no-log-prefix --no-color --since "$1" worker 2>/dev/null | jq -Rc 'fromjson?'; }
+start_workers() {
+  local ids=()
+  mapfile -t ids < <(docker compose ps -a -q worker)
+  ((${#ids[@]})) || fail 'No worker containers exist; create the isolated stack first'
+  # Compose start traverses dependencies and reruns the one-shot migrator. Start only the existing workers.
+  docker start "${ids[@]}"
+}
+
 readonly EMAIL_QUEUE=email.order-confirmation
 readonly DEAD_LETTERS=email.order-confirmation.dlq
 readonly PRODUCT=019a2180-0000-7000-8000-000000000202 # Cotton T-Shirt; the warehouse seed stocks 100

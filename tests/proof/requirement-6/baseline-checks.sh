@@ -356,7 +356,8 @@ find_delivery_worker() {
   local id name line
   : >"$RESULTS/worker-delivery.jsonl"
   for id in $(dc ps -q worker); do
-    line=$(docker logs --since "$ORDER_STARTED" --timestamps "$id" 2>&1 | grep -F "Sent the confirmation for order $ORDER" || true)
+    line=$(docker logs --since "$ORDER_STARTED" "$id" 2>/dev/null | jq -Rc --arg order "$ORDER" \
+      'fromjson? | select(.event == "EmailCompleted" and .order_id == $order and .outcome == "success")')
     if [[ -n $line ]]; then
       name=$(docker inspect -f '{{.Name}}' "$id")
       jq -nc --arg name "${name#/}" --arg line "$line" '{container:$name,log:$line}' >>"$RESULTS/worker-delivery.jsonl"

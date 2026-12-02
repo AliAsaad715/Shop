@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -25,9 +26,8 @@ public sealed class MigratorTests(MigratorFixture fixture) : IClassFixture<Migra
 
         var first = await RunMigratorAsync(settings);
         Assert.Equal(0, first.ExitCode);
-        Assert.Contains("Database initialization completed", first.Output);
-        Assert.DoesNotContain("Now listening on", first.Output);
-        Assert.DoesNotContain("Hosting failed to start", first.Output);
+        Assert.Contains(Events(first.Output), entry => entry.GetProperty("event").GetString() == "DatabaseInitializationCompleted");
+        Assert.DoesNotContain(Events(first.Output), entry => entry.GetProperty("event").GetString() == "HostListening");
         var database = settings["ConnectionStrings:Shop"];
         foreach (var schema in new[] { "users", "products", "orders", "notifications" })
         {
@@ -59,8 +59,8 @@ public sealed class MigratorTests(MigratorFixture fixture) : IClassFixture<Migra
         settings["Admin:Password"] = "weak";
         var failed = await RunMigratorAsync(settings);
         Assert.Equal(1, failed.ExitCode);
-        Assert.Contains("Database initialization failed", failed.Output);
-        Assert.DoesNotContain("Database initialization completed", failed.Output);
+        Assert.Contains(Events(failed.Output), entry => entry.GetProperty("event").GetString() == "DatabaseInitializationFailed");
+        Assert.DoesNotContain(Events(failed.Output), entry => entry.GetProperty("event").GetString() == "DatabaseInitializationCompleted");
         Assert.Equal(0, await ScalarAsync<long>(settings["ConnectionStrings:Shop"], "SELECT count(*) FROM products.products"));
         // Notifications was migrated too, before the first seeder was attempted.
         Assert.Equal(0, await ScalarAsync<long>(settings["ConnectionStrings:Shop"], "SELECT count(*) FROM notifications.processed_messages"));
@@ -80,8 +80,8 @@ public sealed class MigratorTests(MigratorFixture fixture) : IClassFixture<Migra
             { Options = "-c default_transaction_read_only=on" }.ConnectionString, fixture.CreateImages());
         var result = await RunMigratorAsync(settings);
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("Database initialization failed", result.Output);
-        Assert.DoesNotContain("Running module seeder", result.Output);
+        Assert.Contains(Events(result.Output), entry => entry.GetProperty("event").GetString() == "DatabaseInitializationFailed");
+        Assert.DoesNotContain(Events(result.Output), entry => entry.GetProperty("event").GetString() == "ModuleSeedingStarted");
         Assert.Equal(0, await ScalarAsync<long>(database,
             "SELECT count(*) FROM information_schema.schemata WHERE schema_name IN ('users','products','orders','notifications')"));
         Assert.Empty(Directory.GetFiles(settings["Images:RootPath"], "*", SearchOption.AllDirectories));
@@ -96,7 +96,7 @@ public sealed class MigratorTests(MigratorFixture fixture) : IClassFixture<Migra
         settings["DemoSeed:Enabled"] = "false";
         var result = await RunMigratorAsync(settings);
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("No admin account seeded", result.Output);
+        Assert.Contains(Events(result.Output), entry => entry.GetProperty("event").GetString() == "DatabaseInitializationCompleted");
         Assert.Equal(0, await ScalarAsync<long>(settings["ConnectionStrings:Shop"], "SELECT count(*) FROM users.users"));
         Assert.Equal(0, await ScalarAsync<long>(settings["ConnectionStrings:Shop"], "SELECT count(*) FROM products.products"));
         Assert.Empty(Directory.GetFiles(settings["Images:RootPath"], "*", SearchOption.AllDirectories));
@@ -124,9 +124,9 @@ public sealed class MigratorTests(MigratorFixture fixture) : IClassFixture<Migra
         var settings = Settings(await fixture.CreateDatabaseAsync(), fixture.CreateImages());
         var result = await RunCommandAsync(settings, "--import-images");
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("Image import requires Images:Provider=S3", result.Output);
-        Assert.DoesNotContain("Now listening on", result.Output);
-        Assert.DoesNotContain("Running module seeder", result.Output);
+        Assert.Contains(Events(result.Output), entry => entry.GetProperty("event").GetString() == "ImageImportFailed"
+            && entry.GetProperty("exception_type").GetString() == "System.InvalidOperationException");
+        Assert.DoesNotContain(Events(result.Output), entry => entry.GetProperty("event").GetString() is "HostListening" or "ModuleSeedingStarted");
         Assert.Equal(0, await ScalarAsync<long>(settings["ConnectionStrings:Shop"],
             "SELECT count(*) FROM information_schema.schemata WHERE schema_name IN ('users','products','orders','notifications')"));
     }
@@ -137,11 +137,14 @@ public sealed class MigratorTests(MigratorFixture fixture) : IClassFixture<Migra
         var settings = Settings(await fixture.CreateDatabaseAsync(), fixture.CreateImages());
         var result = await RunCommandAsync(settings, "--migrate-and-seed", "--import-images");
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("Choose either --migrate-and-seed or --import-images", result.Output);
-        Assert.DoesNotContain("Now listening on", result.Output);
+        Assert.Contains(Events(result.Output), entry => entry.GetProperty("event").GetString() == "InvalidStartupArguments");
+        Assert.DoesNotContain(Events(result.Output), entry => entry.GetProperty("event").GetString() == "HostListening");
         Assert.Equal(0, await ScalarAsync<long>(settings["ConnectionStrings:Shop"],
             "SELECT count(*) FROM information_schema.schemata WHERE schema_name IN ('users','products','orders','notifications')"));
     }
+
+    private static JsonElement[] Events(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
 
     private static Dictionary<string, string> Settings(string connection, string images) => new()
     {

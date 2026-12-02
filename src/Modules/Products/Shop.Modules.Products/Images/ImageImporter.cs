@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Shop.Modules.Products.Data;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Products.Images;
 
@@ -79,8 +80,7 @@ internal sealed class ImageImporter(
                 logger.LogError(error, "Product references unavailable image {ImagePath}", key);
             }
         }
-        logger.LogInformation("Image import completed: {Copied} copied, {Matched} matched, {Failed} failed, {Referenced} referenced images checked",
-            copied, matched, failed, referenced.Count);
+        logger.LogInformation(ShopLogEvents.ImageImportCompleted, "Image import {Outcome}", failed == 0 ? "success" : "failure");
         return new ImageImportResult(copied, matched, failed, referenced.Count);
     }
 

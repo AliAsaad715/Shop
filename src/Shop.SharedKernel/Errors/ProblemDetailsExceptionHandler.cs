@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.SharedKernel.Errors;
 
@@ -25,9 +26,10 @@ internal sealed class ProblemDetailsExceptionHandler(
 
         logger.Log(
             status >= StatusCodes.Status500InternalServerError ? LogLevel.Error : LogLevel.Information,
+            ShopLogEvents.RequestFailed,
             exception,
-            "{Method} {Path} failed with {Status} {Code}",
-            httpContext.Request.Method, httpContext.Request.Path, status, code);
+            "{Method} failed with {StatusCode} {ErrorCode}",
+            httpContext.Request.Method, status, code);
 
         var problem = new ProblemDetails { Status = status, Detail = detail, Extensions = { ["code"] = code } };
         if (environment.IsDevelopment())

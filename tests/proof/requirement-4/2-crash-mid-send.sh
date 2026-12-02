@@ -8,9 +8,9 @@
 # Pausing Mailpit makes the send hang: the worker connects and waits for the mail server to answer (up to
 # Email:Timeout, 15 s a try). It unpauses Mailpit and starts the worker again at the end, even if a step fails.
 source "$(dirname "$0")/lib.sh"
-trap 'docker compose unpause mailpit >/dev/null 2>&1 || true; docker compose start worker >/dev/null 2>&1 || true' EXIT
+trap 'docker compose unpause mailpit >/dev/null 2>&1 || true; start_workers >/dev/null 2>&1 || true' EXIT
 
-docker compose start worker >/dev/null 2>&1
+start_workers >/dev/null 2>&1
 customer="crash-$(date +%s)@shop.test"
 token=$(new_customer "$customer")
 wait_for "the email queue to be empty before starting" 60 queue_is "$EMAIL_QUEUE" messages 0
@@ -28,7 +28,7 @@ failed=$(peek "$EMAIL_QUEUE" | jq -r --arg id "$(message_id "$order")" \
   '.[] | select(.properties.message_id == $id) | .properties.headers."x-delivery-count" // 0')
 say "RabbitMQ: 1 ready again, x-delivery-count $failed: the lost connection returned it and counted a failed delivery"
 run docker compose unpause mailpit
-run docker compose start worker
+run start_workers
 wait_for "$EMAIL_QUEUE to empty" 60 queue_is "$EMAIL_QUEUE" messages 0
 wait_for "the email for $order" 30 emails_are "$order" 1
 say "Mailpit: $(emails "$order") email for order $order"
@@ -47,9 +47,9 @@ routed=$(curl -fsS -u "$RABBIT_AUTH" -H 'Content-Type: application/json' "$RABBI
     properties: {message_id: $id, type: "order.placed", content_type: "application/json", delivery_mode: 2},
     routing_key: $queue, payload: $body, payload_encoding: "string"}')" | jq -r .routed)
 [[ $routed == true ]] || fail "RabbitMQ didn't route the copy to $EMAIL_QUEUE"
-handled_before() { worker_log "$since" | grep -q "Message $id was handled before"; }
+handled_before() { worker_events "$since" | jq -es --arg id "$id" 'any(.[]; .event == "EmailDuplicateIgnored" and .message_id == $id)' >/dev/null; }
 wait_for "the worker to handle the copy" 30 handled_before
 wait_for "$EMAIL_QUEUE to empty" 30 queue_is "$EMAIL_QUEUE" messages 0
-say "worker: $(worker_log "$since" | grep -o "Message $id was handled before.*" | head -n 1)"
+say "worker: $(worker_events "$since" | jq -c --arg id "$id" 'select(.event == "EmailDuplicateIgnored" and .message_id == $id)' | head -n 1)"
 say "Mailpit: still $(emails "$order") email for order $order"
 say "notifications.processed_messages: still $(processed "$order") row for it"

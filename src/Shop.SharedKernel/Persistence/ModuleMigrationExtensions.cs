@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.SharedKernel.Persistence;
 
@@ -18,17 +19,17 @@ public static class ModuleMigrationExtensions
     public static async Task InitializeModuleDatabasesAsync(this IHost host, CancellationToken cancellationToken = default)
     {
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ModuleMigrationExtensions));
-        logger.LogInformation("Applying module migrations");
+        logger.LogInformation(ShopLogEvents.DatabaseInitializationStarted, "Applying module migrations");
         await host.MigrateModuleDatabasesAsync(cancellationToken);
 
         await using var scope = host.Services.CreateAsyncScope();
         foreach (var seeder in scope.ServiceProvider.GetServices<IModuleSeeder>())
         {
-            logger.LogInformation("Running module seeder {Seeder}", seeder.GetType().Name);
+            logger.LogInformation(ShopLogEvents.ModuleSeedingStarted, "Running module seeder {Seeder}", seeder.GetType().Name);
             await seeder.SeedAsync(cancellationToken);
         }
 
-        logger.LogInformation("Database initialization completed");
+        logger.LogInformation(ShopLogEvents.DatabaseInitializationCompleted, "Database initialization {Outcome}", "success");
     }
 
     /// <summary>

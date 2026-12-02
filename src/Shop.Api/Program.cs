@@ -19,7 +19,9 @@ var migrateAndSeed = args.Contains(migrationArgument, StringComparer.Ordinal);
 var importImages = args.Contains(importArgument, StringComparer.Ordinal);
 if (migrateAndSeed && importImages)
 {
-    Console.Error.WriteLine("Choose either --migrate-and-seed or --import-images, not both.");
+    using var invalidArguments = LoggerFactory.Create(logging => logging.AddShopJsonLogging("api"));
+    invalidArguments.CreateLogger("Shop.Api.Startup").LogError(ShopLogEvents.InvalidStartupArguments,
+        "Choose either --migrate-and-seed or --import-images, not both.");
     return 1;
 }
 // This standalone switch belongs to the entry point, not the key/value configuration provider.
@@ -28,6 +30,8 @@ builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
 // api1, api2 or api3 when Compose runs three instances behind Nginx (task R5-03); null otherwise
 var instanceName = InstanceName.From(builder.Configuration);
+builder.Logging.AddShopJsonLogging("api", instanceName);
+builder.Services.AddScoped<CorrelationContext>();
 
 builder.Services
     .AddUsersModule()
@@ -59,7 +63,7 @@ if (importImages)
     try { return await app.Services.ImportProductImagesAsync() ? 0 : 1; }
     catch (Exception exception)
     {
-        app.Logger.LogCritical(exception, "Image import failed; legacy images retained");
+        app.Logger.LogCritical(ShopLogEvents.ImageImportFailed, exception, "Image import failed; legacy images retained");
         return 1;
     }
 }
@@ -75,12 +79,15 @@ if (migrateAndSeed)
     }
     catch (Exception exception)
     {
-        app.Logger.LogCritical(exception, "Database initialization failed");
+        app.Logger.LogCritical(ShopLogEvents.DatabaseInitializationFailed, exception, "Database initialization failed");
         return 1;
     }
 }
 
-// First, so every response says which instance answered, errors included (task R5-03)
+// Establish the request ID before any middleware can log or return a response (R6-04).
+app.UseMiddleware<CorrelationMiddleware>();
+app.UseMiddleware<RequestLoggingMiddleware>();
+// Every response says which instance answered, errors included (task R5-03).
 app.UseInstanceHeader(instanceName);
 // Establish the trusted client address and scheme before HTTPS, security headers and the login limiter (R5-05).
 app.UseReverseProxyHeaders();
