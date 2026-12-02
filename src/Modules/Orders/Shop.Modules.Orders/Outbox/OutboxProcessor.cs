@@ -45,7 +45,7 @@ internal sealed class OutboxProcessor(OrdersDbContext db, IEventPublisher publis
         var batch = await db.OutboxMessages
             .FromSql($"""
                 SELECT * FROM orders.outbox_messages
-                WHERE published_at IS NULL
+                WHERE published_at IS NULL AND correlation_id IS NOT NULL
                 ORDER BY occurred_at, id
                 LIMIT {options.Value.BatchSize}
                 FOR UPDATE SKIP LOCKED
@@ -67,20 +67,22 @@ internal sealed class OutboxProcessor(OrdersDbContext db, IEventPublisher publis
         var published = 0;
         foreach (var row in batch)
         {
+            using var scope = logger.BeginScope(new Dictionary<string, object?>
+            {
+                ["correlation_id"] = row.CorrelationId, ["correlation_origin"] = row.CorrelationOrigin,
+            });
             if (outcomes.TryGetValue(row.Id, out var outcome) && outcome.Confirmed)
             {
                 row.MarkPublished(now);
                 published++;
-                using var scope = logger.BeginScope(new Dictionary<string, object?>
-                {
-                    ["correlation_id"] = row.CorrelationId, ["correlation_origin"] = row.CorrelationOrigin,
-                });
                 logger.LogInformation(ShopLogEvents.OutboxPublished,
                     "Broker confirmed message {MessageId} on attempt {Attempt}: {Outcome}", row.Id, row.Attempts, "success");
             }
             else
             {
                 row.MarkFailed(outcome?.Failure ?? "The publisher returned no result for it.");
+                logger.LogWarning(ShopLogEvents.OutboxPublishFailed,
+                    "Message {MessageId} publication attempt {Attempt}: {Outcome}", row.Id, row.Attempts, "failure");
             }
         }
 

@@ -9,6 +9,7 @@ CORRELATION_PROOF=${R6_GRPC_CORRELATION_PROOF:-false}
 PROOF_ID=r6-01
 [[ $CORRELATION_PROOF != true ]] || PROOF_ID=r6-05
 [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} != true ]] || PROOF_ID=r6-06
+[[ ${R6_ALERT_PROOF:-false} != true ]] || PROOF_ID=r6-08
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
 PROJECT="shop-$PROOF_ID-${RUN_ID,,}"
 RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/$PROOF_ID"}
@@ -35,8 +36,11 @@ native_path() {
   esac
 }
 dc() {
+  local extras=()
+  [[ -z ${ALERT_OVERRIDE_NATIVE:-} ]] || extras+=(-f "$ALERT_OVERRIDE_NATIVE")
+  [[ -z ${ALERT_API_OVERRIDE_NATIVE:-} ]] || extras+=(-f "$ALERT_API_OVERRIDE_NATIVE")
   docker compose --project-name "$PROJECT" --project-directory "$ROOT_NATIVE" \
-    --env-file "$ENV_NATIVE" -f "$COMPOSE_NATIVE" -f "$OVERRIDE_NATIVE" "$@"
+    --env-file "$ENV_NATIVE" -f "$COMPOSE_NATIVE" -f "$OVERRIDE_NATIVE" "${extras[@]}" "$@"
 }
 http() { curl --silent --show-error --fail --connect-timeout 3 --max-time 10 "$@"; }
 fail() { REASON=$*; printf 'FAILED: %s\n' "$REASON" >&2; exit 1; }
@@ -84,16 +88,24 @@ finish() {
   trap - EXIT ERR INT TERM
   set +e
   if [[ $OWNED == true ]]; then
+    if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
+      # Only named containers owned by this run; stop a still-running load generator on failure/interruption.
+      for phase in replica errors recovery; do docker rm -f "$PROJECT-k6-$phase" >/dev/null 2>&1 || true; done
+      [[ -z ${RECEIVER:-} ]] || http "$RECEIVER/events" >"$RESULTS/receiver-final.json" 2>/dev/null || true
+    fi
     # Capture the failed state BEFORE deleting only this run's project and images.
     dc logs --no-color --timestamps 2>&1 | redact >"$RESULTS/compose.log"
     # Compose only retains the current container's output after the controlled warehouse recreate.
     if [[ -f $RESULTS/inventory-before-delay.log ]]; then
       cat "$RESULTS/inventory-before-delay.log" >>"$RESULTS/compose.log"
     fi
+    if [[ -f $RESULTS/apis-before-alerts.log ]]; then
+      cat "$RESULTS/apis-before-alerts.log" >>"$RESULTS/compose.log"
+    fi
     services_snapshot
     dc down --volumes --remove-orphans >"$RESULTS/cleanup.txt" 2>&1
     if [[ $? == 0 ]]; then CLEANED=true; else STATUS=failed; REASON='Compose cleanup failed; see cleanup.txt'; fi
-    for image in "$PROJECT-api" "$PROJECT-worker" "$PROJECT-inventory"; do
+    for image in "$PROJECT-api" "$PROJECT-worker" "$PROJECT-inventory" "$PROJECT-support"; do
       if docker image inspect "$image" >/dev/null 2>&1; then
         if ! docker image rm "$image" >>"$RESULTS/cleanup.txt" 2>&1; then
           CLEANED=false STATUS=failed REASON='Application image cleanup failed; see cleanup.txt'
@@ -136,7 +148,8 @@ finish() {
   } >"$RESULTS/summary.txt"
   # Only credential-bearing scratch files belong here; remove named files, never a recursive computed path.
   rm -f "$WORK/empty.env" "$WORK/override.yaml" "$WORK/effective.json" "$WORK/order.headers" "$WORK/order.json" \
-    "$WORK/login.json" "$WORK/mail.json" "$WORK/mail-search.json" "$WORK/grpc.headers" "$WORK/grpc-response.json"
+    "$WORK/login.json" "$WORK/mail.json" "$WORK/mail-search.json" "$WORK/grpc.headers" "$WORK/grpc-response.json" \
+    "$WORK/alert-override.yaml" "$WORK/alert-api-override.yaml" "$WORK/alert-prometheus.yml" "$WORK/alert-token.txt" "$WORK/k6-summary.json"
   rmdir "$WORK" 2>/dev/null
   printf '\n%s: %s\nArtifacts: %s\n' "${STATUS^^}" "$REASON" "$RESULTS"
   [[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || printf 'Scratch publish folder: %s\n' "$WORK"
@@ -169,6 +182,7 @@ export JWT_SIGNING_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images
 export S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export GRAFANA_PORT=0
+export ALERTMANAGER_PORT=0 ALERT_RECEIVER_PORT=0
 export API_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
 export PROMETHEUS_PORT=0
 export MAILPIT_UI_PORT=0 MAILPIT_SMTP_PORT=0 EMAIL_PROVIDER=Mailpit EMAIL_FROM='Shop <orders@shop.local>'
@@ -190,6 +204,8 @@ services:
   api3: { image: $PROJECT-api }
   worker: { image: $PROJECT-worker }
   inventory: { image: $PROJECT-inventory }
+  alert-receiver: { image: $PROJECT-support }
+  inventory-stub: { image: $PROJECT-support }
 EOF
 ROOT_NATIVE=$(native_path "$ROOT")
 ENV_NATIVE=$(native_path "$WORK/empty.env")
@@ -226,6 +242,9 @@ if [[ ${BASELINE_USE_HOST_PUBLISH:-false} == true ]]; then
   dc build inventory >"$RESULTS/build.log" 2>&1 || fail 'Warehouse image build failed; see build.log'
 else
   dc build api1 worker inventory >"$RESULTS/build.log" 2>&1 || fail 'Image build failed; see build.log'
+fi
+if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
+  bash tests/proof/requirement-6/build-support-image.sh "$PROJECT-support" "$WORK/Support" "$RESULTS" || fail 'Observability support build failed'
 fi
 dc up -d --no-build --wait --wait-timeout 300 api1 api2 api3 worker nginx \
   >"$RESULTS/startup.txt" 2>&1 || fail 'Stack startup failed; see startup.txt (check subnet overlap if the network failed)'
@@ -431,5 +450,8 @@ if [[ $CORRELATION_PROOF == true ]]; then
 fi
 if [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} == true ]]; then
   source "$ROOT/tests/proof/requirement-6/outbox-correlation-scenarios.sh"
+fi
+if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
+  source "$ROOT/tests/proof/requirement-6/alert-scenarios.sh"
 fi
 STATUS=passed REASON="All ${PROOF_ID^^} baseline checks passed" STAGE=complete

@@ -166,16 +166,17 @@
         },
         "textMode": "auto",
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto"
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * sum(rate(shop_api_requests_total{job=\"shop-api\",status_class=\"5xx\"}[5m])) / sum(rate(shop_api_requests_total{job=\"shop-api\"}[5m]))",
+          "expr": "(100 * sum(rate(shop_api_requests_total{job=\"shop-api\",status_class=\"5xx\"}[5m])) / sum(rate(shop_api_requests_total{job=\"shop-api\"}[5m]))) and (sum(rate(shop_api_requests_total{job=\"shop-api\"}[5m])) > 0)",
           "legendFormat": "5xx / all completed API requests",
-          "range": true,
+          "range": false,
+          "instant": true,
           "editorMode": "code",
           "datasource": {
             "type": "prometheus",

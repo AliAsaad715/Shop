@@ -24,6 +24,10 @@ Prometheus starts with the default Compose deployment at `http://localhost:9090`
 in its own volume. See [R6-03 metric collection](docs/requirement-6/metric-collection.md) for targets, queries
 and the isolated verification runner.
 
+Alertmanager also starts by default at `http://localhost:9093`, with firing/recovery records in the local test
+receiver at `http://localhost:9094/events`. API error rate, replica loss and email backlog rules run independently
+of Grafana. See [R6-08 alerting and its isolated proof](docs/requirement-6/alerts.md) for thresholds and routing.
+
 API and worker console logs are JSON (R6-04). The API validates or generates `X-Correlation-ID`, returns it
 in the response, and adds it to request-scoped events. See [JSON logging and ingress](docs/requirement-6/json-logging-ingress.md)
 for the field allowlist, examples and verification.
@@ -1519,11 +1523,14 @@ Run the explicit migrator before updated hosts. See [the correlation contract](d
 Compose also provisions Grafana from Git. Open http://localhost:3000/d/shop-r6-monitoring (demo admin /
 Shop-Grafana-Local-123!, configurable in .env). The localhost-only dashboard shows per-replica five-minute requests,
 p95 seconds, 5xx percent and ready/unacked email depth. No traffic shows N/A. No manual import is needed.
-See [dashboard startup and verification](docs/requirement-6/grafana-dashboard.md). This does not implement R6-08 alerts.
+See [dashboard startup and verification](docs/requirement-6/grafana-dashboard.md) and
+[R6-08 alert rules and notifications](docs/requirement-6/alerts.md).
 
 ```bash
 bash tests/proof/requirement-6/outbox-correlation-checks.sh
 bash tests/proof/requirement-6/dashboard-checks.sh
+bash tests/proof/requirement-6/alert-rule-checks.sh
+bash tests/proof/requirement-6/alerts-checks.sh
 ```
 
 ```sh

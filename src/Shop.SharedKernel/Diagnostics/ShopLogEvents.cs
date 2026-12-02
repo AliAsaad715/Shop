@@ -19,6 +19,7 @@ public static class ShopLogEvents
     public static readonly EventId EmailCompleted = new(6020, nameof(EmailCompleted));
     public static readonly EventId EmailDuplicateIgnored = new(6021, nameof(EmailDuplicateIgnored));
     public static readonly EventId OutboxPublished = new(6022, nameof(OutboxPublished));
+    public static readonly EventId OutboxPublishFailed = new(6023, nameof(OutboxPublishFailed));
     public static readonly EventId LoginRateLimitPartition = new(6030, nameof(LoginRateLimitPartition));
     public static readonly EventId WarehouseReleaseRetryFailed = new(6031, nameof(WarehouseReleaseRetryFailed));
 
@@ -32,6 +33,7 @@ public static class ShopLogEvents
         6016 => nameof(ImageImportCompleted),
         6020 => nameof(EmailCompleted), 6021 => nameof(EmailDuplicateIgnored),
         6022 => nameof(OutboxPublished),
+        6023 => nameof(OutboxPublishFailed),
         6030 => nameof(LoginRateLimitPartition), 6031 => nameof(WarehouseReleaseRetryFailed),
         _ => null,
     };

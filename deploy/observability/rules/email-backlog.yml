@@ -1,0 +1,16 @@
+groups:
+  - name: shop-email-backlog
+    interval: 15s
+    rules:
+      # The default queue is unbounded: this is an operational waiting threshold, not its capacity.
+      # Conservative local drain budget: 1 message/s * 30s tolerated wait; verify/tune for the real SMTP service.
+      - alert: EmailQueueBacklogHigh
+        expr: rabbitmq_detailed_queue_messages_ready{job="rabbitmq",queue="email.order-confirmation",vhost="/"} >= 30
+        for: 1m
+        labels:
+          severity: warning
+          service: email
+        annotations:
+          summary: 'Email backlog is high on {{ $labels.queue }}'
+          threshold: At least 30 ready messages for 1m; operational budget 1 message/s and 30s wait
+          first_check: 'Check consumers and SMTP delivery for {{ $labels.queue }}; tune against measured drain rate'

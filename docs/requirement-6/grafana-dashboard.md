@@ -34,6 +34,8 @@ The JSON contains the exact job/queue selectors from the plan. No traffic has an
 as N/A, not a synthetic zero. Healthy traffic produces 0%. A 4xx contributes only to the denominator. Edge-only
 Nginx failures are outside the API counter; compare k6. Empty queue series must actually exist at zero; a missing
 scrape is not replaced with zero. Ready plus unacked gives total depth.
+The errors stat uses an instant query and a positive-volume filter. A historical finite value is never reused
+by lastNotNull when the current five-minute window has no traffic. The other three panels retain range queries.
 
 Wait for two scrapes after business traffic before interpreting rates/p95. Prometheus increase estimates between
 scrapes, so counts need not equal k6's exact X-Instance counts. The queue selector matches R6-03's default-vhost
@@ -46,12 +48,17 @@ acceptance run has been completed.
 bash tests/proof/requirement-6/dashboard-checks.sh
 ```
 
-This extends R6-03's disposable deployment and its 500-request, empty queue, replica-down and Prometheus-persistence
+This extends R6-03's disposable deployment and its 60-request, empty queue, replica-down and Prometheus-persistence
 checks. It verifies a fresh provisioned dashboard using Grafana's authenticated API, evaluates the expressions
 read FROM that dashboard through Grafana's data-source proxy against real Prometheus, and checks units, three
 replica series, healthy zero, empty queue, no-traffic semantics, localhost binding and the dashboard UID after
 Grafana recreation. Results: `artifacts/requirement-6/r6-07/<run>/`, CI artifact `requirement-6-dashboard`.
 Existing disposable Compose proofs assign Grafana port 0 to avoid the developer's fixed port 3000.
+
+Before generating business requests, the proof waits for real zero-valued rate series from all three APIs and
+queries the current errors expression through Grafana. It requires an empty result representing N/A, then
+checks healthy 0% after load. The future/absent-scrape case remains a separate check. This avoids treating a
+missing scrape as proof of real idle behavior.
 
 The proof verifies provisioning and data via HTTP. Open the dashboard under load for a visual presentation.
 References: [provisioning](https://grafana.com/docs/grafana/latest/administration/provisioning/),

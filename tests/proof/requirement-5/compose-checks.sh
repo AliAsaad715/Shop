@@ -92,6 +92,8 @@ services:
   api3: { image: $PROJECT-api }
   worker: { image: $PROJECT-worker }
   inventory: { image: shop-inventory }
+  alertmanager: { profiles: [r6-observability] }
+  alert-receiver: { profiles: [r6-observability] }
 EOF
 say "built the API's and the worker's images from dotnet publish; project $PROJECT, Nginx on $NGINX"
 
