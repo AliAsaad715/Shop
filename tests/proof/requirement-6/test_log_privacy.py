@@ -28,7 +28,8 @@ class LogPrivacyTests(unittest.TestCase):
                 case.update(route="/health", method="GET")
             else:
                 self.event("api1", "HttpRequestCompleted", correlation_id=case["correlation_id"],
-                           status_code=status, duration_ms=1.5, route=case["route"])
+                           status_code=status, duration_ms=1.5,
+                           route=case["route"].replace("/api/v1/", "/api/v{version:apiVersion}/"))
             self.lines.append('nginx-1 | 2026-12-02T10:00:00Z [date] 127.0.0.1 "' + case["method"] + ' '
                               + case["route"] + ' HTTP/1.1" ' + str(status) + ' upstream=172.30.60.10:8080 correlation=' + case["correlation_id"])
             if status == 500:
