@@ -21,7 +21,8 @@ actual issued JWTs and an exception containing a fake connection string and the 
 ## Run
 
 Prerequisites: Docker Engine with Compose v2 (Linux containers), .NET from `global.json`, Git,
-Bash, curl, jq and Python 3.10+. On Windows use Git Bash and a `python3` command on PATH.
+Bash, curl, jq and Python 3.10+. On Windows use Git Bash. The runner selects a real `python3` or `python`,
+skips Windows Store aliases, and accepts `PYTHON_BIN` to choose an executable explicitly.
 
 ```bash
 git submodule update --init warehouse

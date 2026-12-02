@@ -5,17 +5,19 @@ set -Eeuo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 ROOT=$PWD
+source "$ROOT/tests/proof/requirement-6/python-runtime.sh"
 CORRELATION_PROOF=${R6_GRPC_CORRELATION_PROOF:-false}
 PROOF_ID=r6-01
 [[ $CORRELATION_PROOF != true ]] || PROOF_ID=r6-05
 [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} != true ]] || PROOF_ID=r6-06
 [[ ${R6_ALERT_PROOF:-false} != true ]] || PROOF_ID=r6-08
 [[ ${R6_PRIVACY_PROOF:-false} != true ]] || PROOF_ID=r6-09
-RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
+[[ -z ${R6_ACCEPTANCE_PHASE:-} ]] || PROOF_ID="r6-10-$R6_ACCEPTANCE_PHASE"
+RUN_ID=${PROOF_RUN_ID:-"$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"}
 PROJECT="shop-$PROOF_ID-${RUN_ID,,}"
 RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/$PROOF_ID"}
-mkdir -p "$RESULTS_ROOT/$RUN_ID"
-RESULTS=$(cd "$RESULTS_ROOT/$RUN_ID" && pwd -P)
+mkdir -p "${PROOF_RESULTS_PATH:-$RESULTS_ROOT/$RUN_ID}"
+RESULTS=$(cd "${PROOF_RESULTS_PATH:-$RESULTS_ROOT/$RUN_ID}" && pwd -P)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/$PROJECT.XXXXXX")
 STARTED=$(date -u +%FT%TZ)
 STAGE=prerequisites STATUS=failed REASON='Run did not finish' OWNED=false CLEANED=false
@@ -94,16 +96,17 @@ finish() {
   trap - EXIT ERR INT TERM
   set +e
   if [[ $OWNED == true ]]; then
-    if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
+    if [[ ${R6_ALERT_PROOF:-false} == true || -n ${R6_ACCEPTANCE_PHASE:-} ]]; then
       # Only named containers owned by this run; stop a still-running load generator on failure/interruption.
-      for phase in replica errors recovery; do docker rm -f "$PROJECT-k6-$phase" >/dev/null 2>&1 || true; done
+      for phase in replica errors recovery mixed fault healthy; do docker rm -f "$PROJECT-k6-$phase" >/dev/null 2>&1 || true; done
       [[ -z ${RECEIVER:-} ]] || http "$RECEIVER/events" >"$RESULTS/receiver-final.json" 2>/dev/null || true
     fi
     # Capture the failed state BEFORE deleting only this run's project and images.
     if [[ ${R6_PRIVACY_PROOF:-false} == true ]]; then
       # Scan raw stdout AND stderr before any artifact redaction. Keep credential-bearing files private.
       if dc logs --no-color --timestamps >"$WORK/privacy-raw.log" 2>&1; then
-        if ! python3 "$ROOT/tests/proof/requirement-6/check-log-privacy.py" "$WORK/privacy-raw.log" \
+        [[ ! -f $WORK/apis-before-recreate.log ]] || cat "$WORK/apis-before-recreate.log" >>"$WORK/privacy-raw.log"
+        if ! "$PYTHON_BIN" "$ROOT/tests/proof/requirement-6/check-log-privacy.py" "$WORK/privacy-raw.log" \
           "$WORK/privacy-secrets.json" "$RESULTS/privacy-cases.json" "$RESULTS/privacy.json"; then
           STATUS=failed REASON='Raw log privacy validation failed; see privacy.json'
         fi
@@ -111,7 +114,14 @@ finish() {
         STATUS=failed REASON='Could not capture raw Compose logs'
       fi
       # Never upload a leaking raw log, even on failure. The report contains counts, never secret values/lines.
-      if [[ $STATUS == passed ]]; then redact <"$WORK/privacy-raw.log" >"$RESULTS/compose.log"; fi
+      if [[ $STATUS == passed ]]; then
+        redact <"$WORK/privacy-raw.log" >"$RESULTS/compose.log"
+        if [[ -n ${R6_ACCEPTANCE_PHASE:-} ]]; then
+          "$PYTHON_BIN" "$ROOT/tests/proof/requirement-6/acceptance-report.py" publish "$WORK" "$RESULTS" || {
+            STATUS=failed REASON='Acceptance evidence publication failed'
+          }
+        fi
+      fi
     else
       dc logs --no-color --timestamps 2>&1 | redact >"$RESULTS/compose.log"
     fi
@@ -126,6 +136,7 @@ finish() {
     dc down --volumes --remove-orphans >"$RESULTS/cleanup.txt" 2>&1
     if [[ $? == 0 ]]; then CLEANED=true; else STATUS=failed; REASON='Compose cleanup failed; see cleanup.txt'; fi
     for image in "$PROJECT-api" "$PROJECT-worker" "$PROJECT-inventory" "$PROJECT-support"; do
+      [[ ${PROOF_KEEP_BUILD:-false} != true || ! -f ${PROOF_IMAGE_SET:-/nonexistent} ]] || continue
       if docker image inspect "$image" >/dev/null 2>&1; then
         if ! docker image rm "$image" >>"$RESULTS/cleanup.txt" 2>&1; then
           CLEANED=false STATUS=failed REASON='Application image cleanup failed; see cleanup.txt'
@@ -171,6 +182,12 @@ finish() {
     "$WORK/login.json" "$WORK/mail.json" "$WORK/mail-search.json" "$WORK/grpc.headers" "$WORK/grpc-response.json" \
     "$WORK/alert-override.yaml" "$WORK/alert-api-override.yaml" "$WORK/alert-prometheus.yml" "$WORK/alert-token.txt" "$WORK/k6-summary.json" \
     "$WORK/privacy-raw.log" "$WORK/privacy-secrets.json" "$WORK/privacy-secrets-next.json" "$WORK/privacy-response.json" "$WORK/privacy.headers"
+  if [[ -n ${R6_ACCEPTANCE_PHASE:-} ]]; then
+    "$PYTHON_BIN" "$ROOT/tests/proof/requirement-6/acceptance-report.py" remove-private "$WORK" || {
+      printf 'Failed to remove named private acceptance files.\n' >&2
+    }
+  fi
+  rm -f "$WORK/issued-tokens.jsonl"
   rmdir "$WORK" 2>/dev/null
   printf '\n%s: %s\nArtifacts: %s\n' "${STATUS^^}" "$REASON" "$RESULTS"
   [[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || printf 'Scratch publish folder: %s\n' "$WORK"
@@ -182,7 +199,7 @@ trap 'REASON="Command failed during $STAGE at line $LINENO"; exit 1' ERR
 trap 'REASON="Run interrupted during $STAGE"; exit 1' INT TERM
 
 for tool in docker git jq curl; do type -P "$tool" >/dev/null || fail "$tool is required"; done
-[[ ${R6_PRIVACY_PROOF:-false} != true ]] || type -P python3 >/dev/null || fail 'python3 is required for raw log privacy checks'
+[[ ${R6_PRIVACY_PROOF:-false} != true && -z ${R6_ACCEPTANCE_PHASE:-} ]] || select_python || fail 'Python is required for privacy/acceptance checks'
 [[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || type -P dotnet >/dev/null || fail 'dotnet is required for host publish'
 docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable; start Docker Desktop (Linux containers) and rerun'
 docker compose version >/dev/null || fail 'Docker Compose v2 or later is required'
@@ -204,6 +221,9 @@ export JWT_SIGNING_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images
 export S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export GRAFANA_PORT=0
+if [[ -n ${R6_ACCEPTANCE_PHASE:-} ]]; then
+  export GRAFANA_ADMIN_USER=admin GRAFANA_ADMIN_PASSWORD="R610-Grafana-$RUN_ID!"
+fi
 export ALERTMANAGER_PORT=0 ALERT_RECEIVER_PORT=0
 export API_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
 export PROMETHEUS_PORT=0
@@ -218,16 +238,31 @@ export INVENTORY_DB_NAME=inventory INVENTORY_DB_USER=inventory INVENTORY_DB_PASS
 export INVENTORY_LOG_LEVEL=info INVENTORY_DELAY_MS=0 RABBITMQ_USER=shop RABBITMQ_PASSWORD=shop
 export REPLICATION_PASSWORD=replicator REPLICA_APPLY_DELAY=0
 : >"$WORK/empty.env"
+API_IMAGE="$PROJECT-api" WORKER_IMAGE="$PROJECT-worker" INVENTORY_IMAGE="$PROJECT-inventory" SUPPORT_IMAGE="$PROJECT-support"
+REUSE_BUILD=false
+if [[ -n ${PROOF_IMAGE_SET:-} && -f $PROOF_IMAGE_SET ]]; then
+  "$PYTHON_BIN" "$ROOT/tests/proof/requirement-6/acceptance-report.py" verify-source "$PROOF_IMAGE_SET" || fail 'Shared build does not match the current source'
+  for role in api worker inventory support; do
+    image_tag=$(jq -er --arg role "$role" '.images[$role].tag' "$PROOF_IMAGE_SET")
+    image_id=$(docker image inspect -f '{{.Id}}' "$image_tag")
+    [[ $image_id == "$(jq -er --arg role "$role" '.images[$role].id' "$PROOF_IMAGE_SET")" ]] || fail 'Shared image ID mismatch'
+  done
+  API_IMAGE=$(jq -r .images.api.tag "$PROOF_IMAGE_SET")
+  WORKER_IMAGE=$(jq -r .images.worker.tag "$PROOF_IMAGE_SET")
+  INVENTORY_IMAGE=$(jq -r .images.inventory.tag "$PROOF_IMAGE_SET")
+  SUPPORT_IMAGE=$(jq -r .images.support.tag "$PROOF_IMAGE_SET")
+  REUSE_BUILD=true
+fi
 cat >"$WORK/override.yaml" <<EOF
 services:
-  migrator: { image: $PROJECT-api }
-  api1: { image: $PROJECT-api }
-  api2: { image: $PROJECT-api }
-  api3: { image: $PROJECT-api }
-  worker: { image: $PROJECT-worker }
-  inventory: { image: $PROJECT-inventory }
-  alert-receiver: { image: $PROJECT-support }
-  inventory-stub: { image: $PROJECT-support }
+  migrator: { image: $API_IMAGE }
+  api1: { image: $API_IMAGE }
+  api2: { image: $API_IMAGE }
+  api3: { image: $API_IMAGE }
+  worker: { image: $WORKER_IMAGE }
+  inventory: { image: $INVENTORY_IMAGE }
+  alert-receiver: { image: $SUPPORT_IMAGE }
+  inventory-stub: { image: $SUPPORT_IMAGE }
 EOF
 ROOT_NATIVE=$(native_path "$ROOT")
 ENV_NATIVE=$(native_path "$WORK/empty.env")
@@ -250,7 +285,9 @@ dc config --format json >"$WORK/effective.json"
 jq '{name,services:(.services | with_entries(.value |= {image,ports,depends_on})),networks}' \
   "$WORK/effective.json" >"$RESULTS/compose-shape.json"
 OWNED=true
-if [[ ${BASELINE_USE_HOST_PUBLISH:-false} == true ]]; then
+if [[ $REUSE_BUILD == true ]]; then
+  passed 'reusing the exact recorded application image IDs'
+elif [[ ${BASELINE_USE_HOST_PUBLISH:-false} == true ]]; then
   # Same runtime stages as the Dockerfiles; only compilation uses the host SDK/package cache.
   for host in Api Worker; do
     (umask 022; dotnet publish "src/Shop.$host/Shop.$host.csproj" -c Release -o "$(native_path "$WORK/$host")" -p:UseAppHost=false -nologo -v q) \
@@ -265,8 +302,18 @@ if [[ ${BASELINE_USE_HOST_PUBLISH:-false} == true ]]; then
 else
   dc build api1 worker inventory >"$RESULTS/build.log" 2>&1 || fail 'Image build failed; see build.log'
 fi
-if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
+if [[ $REUSE_BUILD != true && ( ${R6_ALERT_PROOF:-false} == true || -n ${R6_ACCEPTANCE_PHASE:-} ) ]]; then
   bash tests/proof/requirement-6/build-support-image.sh "$PROJECT-support" "$WORK/Support" "$RESULTS" || fail 'Observability support build failed'
+fi
+if [[ -n ${PROOF_IMAGE_SET:-} ]]; then
+  if [[ $REUSE_BUILD != true ]]; then
+    jq -n --arg api "$API_IMAGE" --arg worker "$WORKER_IMAGE" --arg inventory "$INVENTORY_IMAGE" --arg support "$SUPPORT_IMAGE" \
+      --arg aid "$(docker image inspect -f '{{.Id}}' "$API_IMAGE")" --arg wid "$(docker image inspect -f '{{.Id}}' "$WORKER_IMAGE")" \
+      --arg iid "$(docker image inspect -f '{{.Id}}' "$INVENTORY_IMAGE")" --arg sid "$(docker image inspect -f '{{.Id}}' "$SUPPORT_IMAGE")" \
+      '{images:{api:{tag:$api,id:$aid},worker:{tag:$worker,id:$wid},inventory:{tag:$inventory,id:$iid},support:{tag:$support,id:$sid}}}' >"$PROOF_IMAGE_SET"
+    "$PYTHON_BIN" "$ROOT/tests/proof/requirement-6/acceptance-report.py" stamp-source "$PROOF_IMAGE_SET"
+  fi
+  cp "$PROOF_IMAGE_SET" "$RESULTS/build-images.json"
 fi
 dc up -d --no-build --wait --wait-timeout 300 api1 api2 api3 worker nginx \
   >"$RESULTS/startup.txt" 2>&1 || fail 'Stack startup failed; see startup.txt (check subnet overlap if the network failed)'
@@ -389,6 +436,7 @@ CUSTOMER="r601-$RUN_ID@shop.test"
 credentials=$(jq -nc --arg email "$CUSTOMER" --arg password "$TEST_PASSWORD" '{email:$email,password:$password}')
 http -o /dev/null -H 'Content-Type: application/json' -d "$credentials" "$API/api/v1/auth/register"
 TOKEN=$(http -H 'Content-Type: application/json' -d "$credentials" "$API/api/v1/auth/login" | jq -er '.accessToken | select(type == "string" and length > 0)')
+printf '%s\n' "$TOKEN" >>"$WORK/issued-tokens.jsonl"
 unset credentials
 ORDER_STARTED=$(date -u +%FT%TZ)
 ORDER_CORRELATION=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
@@ -473,7 +521,9 @@ fi
 if [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} == true ]]; then
   source "$ROOT/tests/proof/requirement-6/outbox-correlation-scenarios.sh"
 fi
-if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
+if [[ -n ${R6_ACCEPTANCE_PHASE:-} ]]; then
+  source "$ROOT/tests/proof/requirement-6/acceptance-scenarios.sh"
+elif [[ ${R6_ALERT_PROOF:-false} == true ]]; then
   source "$ROOT/tests/proof/requirement-6/alert-scenarios.sh"
 fi
 if [[ ${R6_PRIVACY_PROOF:-false} == true ]]; then

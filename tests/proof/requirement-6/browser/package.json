@@ -1,0 +1,7 @@
+{
+  "name": "shop-r6-acceptance-browser",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "dependencies": { "playwright": "1.65.2" }
+}

@@ -1,7 +1,13 @@
 # Sourced by baseline-checks.sh; never run against an existing/shared deployment.
 step 'R6-09 exercise success, validation, authentication and exception paths through Nginx'
+touch "$WORK/issued-tokens.jsonl"
 jq -n --arg password "$TEST_PASSWORD" --arg token "$PRIVACY_TOKEN" --arg cookie "$PRIVACY_COOKIE" \
-  --arg jwt "$TOKEN" '{password:$password,token:$token,cookie:$cookie,issued_jwt:$jwt}' >"$WORK/privacy-secrets.json"
+  --arg jwt "$TOKEN" --arg signing "$JWT_SIGNING_KEY" --arg storage "$S3_SECRET_KEY" \
+  --arg grafana "${GRAFANA_ADMIN_PASSWORD:-}" --rawfile issued "$WORK/issued-tokens.jsonl" \
+  '({password:$password,token:$token,cookie:$cookie,issued_jwt:$jwt,signing_key:$signing,storage_key:$storage}
+    + (if ($grafana | length) >= 12 then {grafana_password:$grafana} else {} end)
+    + ($issued | split("\n") | map(select(length > 0)) | to_entries |
+       map({key:("issued_jwt_" + (.key | tostring)),value:.value}) | from_entries))' >"$WORK/privacy-secrets.json"
 : >"$RESULTS/privacy-cases.jsonl"
 privacy_request() {
   local name=$1 expected=$2 path=$3 body=$4 authorization=$5 method=${6:-POST} cid status
@@ -17,7 +23,8 @@ privacy_request() {
   if [[ $name != proxy_failure ]]; then
     [[ $(tr -d '\r' <"$WORK/privacy.headers" | awk 'tolower($1) == "x-correlation-id:" {print $2}') == "$cid" ]] || fail 'Privacy response lost correlation ID'
   fi
-  jq -nc --arg name "$name" --arg path "$path" --arg method "$method" --arg cid "$cid" --arg at "$(date -u +%FT%TZ)" --argjson status "$status" \
+  # This is an HTTP route, not a host filename: native jq.exe must not receive MSYS's C:/.../api conversion.
+  MSYS_NO_PATHCONV=1 jq -nc --arg name "$name" --arg path "$path" --arg method "$method" --arg cid "$cid" --arg at "$(date -u +%FT%TZ)" --argjson status "$status" \
     '{name:$name,method:$method,route:$path,correlation_id:$cid,status:$status,timestamp:$at}' >>"$RESULTS/privacy-cases.jsonl"
 }
 login_body=$(jq -nc --arg email "$CUSTOMER" --arg password "$TEST_PASSWORD" '{email:$email,password:$password}')

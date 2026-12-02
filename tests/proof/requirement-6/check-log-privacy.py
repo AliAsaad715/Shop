@@ -20,6 +20,13 @@ class EvidenceError(ValueError):
     """Only fixed validation messages may be included in the public report."""
 
 
+def scan_probes(raw: str, secrets: dict) -> dict:
+    decoded = urllib.parse.unquote(raw)
+    return {key: sum(raw.count(probe) for probe in {value, urllib.parse.quote(value, safe=""),
+                    json.dumps(value, ensure_ascii=True)[1:-1]})
+            + (decoded.count(value) if value not in raw else 0) for key, value in secrets.items()}
+
+
 def check(log: pathlib.Path, secrets: dict, cases: list) -> dict:
     if not {"password", "token", "cookie", "issued_jwt", "login_jwt"} <= secrets.keys() or any(
         not isinstance(value, str) or len(value) < 12 for value in secrets.values()
@@ -29,10 +36,7 @@ def check(log: pathlib.Path, secrets: dict, cases: list) -> dict:
         raise EvidenceError("Canaries must be distinct")
     raw = log.read_text(encoding="utf-8-sig")
     # Inspect literal, percent-encoded and JSON-escaped values. No replacement/redaction before this step.
-    decoded = urllib.parse.unquote(raw)
-    matches = {key: sum(raw.count(probe) for probe in {value, urllib.parse.quote(value, safe=""),
-                    json.dumps(value, ensure_ascii=True)[1:-1]})
-               + (decoded.count(value) if value not in raw else 0) for key, value in secrets.items()}
+    matches = scan_probes(raw, secrets)
     if any(matches.values()):
         return {"status": "failed", "reason": "Sensitive probes found in raw logs", "matches": matches,
                 "match_count": sum(matches.values()), "scanned_lines": len(raw.splitlines()), "raw_scan": True}
