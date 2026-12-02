@@ -1,4 +1,4 @@
-"""Validate actual .NET container output retained by an isolated R6 Compose proof (stdlib only)."""
+"""Validate actual application output retained by an isolated R6 Compose proof (stdlib only)."""
 
 import argparse
 import collections
@@ -13,10 +13,11 @@ ALLOWED = CORE | set(
     "source event_id method route status_code duration_ms error_code exception_type "
     "order_id message_id attempt client_ip trace_id".split()
 )
-PREFIX = re.compile(r"^(api[123]|worker|migrator)-\d+\s*\|\s*\S+Z\s+(.*)$")
+INVENTORY_ALLOWED = CORE | set("method code error_code order_id product_id duration_ms delay_ms grace_ms".split())
+PREFIX = re.compile(r"^(api[123]|worker|migrator|inventory)-\d+\s*\|\s*\S+Z\s+(.*)$")
 
 
-def check(run: pathlib.Path) -> dict:
+def check(run: pathlib.Path, include_inventory: bool = False) -> dict:
     services = collections.Counter()
     names = collections.Counter()
     completed = []
@@ -25,11 +26,14 @@ def check(run: pathlib.Path) -> dict:
         if not match or not match[2].strip():
             continue
         service, payload = match.groups()
+        if service == "inventory" and not include_inventory:
+            continue
         try:
             event = json.loads(payload)
         except ValueError:
             raise ValueError(f"Non-JSON application output from {service} at compose.log:{number}") from None
-        if not isinstance(event, dict) or not CORE <= event.keys() or event.keys() - ALLOWED:
+        allowed = INVENTORY_ALLOWED if service == "inventory" else ALLOWED
+        if not isinstance(event, dict) or not CORE <= event.keys() or event.keys() - allowed:
             raise ValueError(f"Invalid event fields at compose.log:{number}")
         instant = datetime.datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
         if instant.utcoffset() != datetime.timedelta(0):
@@ -37,7 +41,8 @@ def check(run: pathlib.Path) -> dict:
         cid = event["correlation_id"]
         if cid is not None and (not isinstance(cid, str) or not re.fullmatch("[0-9a-f]{32}", cid) or int(cid, 16) == 0):
             raise ValueError(f"Invalid correlation ID at compose.log:{number}")
-        if event["service"] != ("worker" if service == "worker" else "api"):
+        expected_service = service if service in ("worker", "inventory") else "api"
+        if event["service"] != expected_service:
             raise ValueError(f"Incorrect service identity at compose.log:{number}")
         if not isinstance(event["instance"], str) or not event["instance"]:
             raise ValueError(f"Missing instance at compose.log:{number}")
@@ -49,6 +54,10 @@ def check(run: pathlib.Path) -> dict:
             completed.append(event)
     if not all(services[name] > 0 for name in ("api1", "api2", "api3", "worker", "migrator")):
         raise ValueError("Missing application service output")
+    if include_inventory and services["inventory"] == 0:
+        raise ValueError("Missing actual Go warehouse output")
+    if include_inventory and not all(names[name] > 0 for name in ("InventoryReserved", "InventoryReservationRejected", "InventoryCallFailed")):
+        raise ValueError("Missing raw Go success, refusal or failure output")
     if names["HostListening"] < 3 or names["DatabaseInitializationCompleted"] != 1 or names["DatabaseInitializationStarted"] != 1:
         raise ValueError("Expected three listener events and exactly one migrator initialization")
     if len(completed) < 60 or {event["instance"] for event in completed} != {"api1", "api2", "api3"}:
@@ -60,6 +69,7 @@ def check(run: pathlib.Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=pathlib.Path, help="A run directory or its results parent")
+    parser.add_argument("--include-inventory", action="store_true", help="Also enforce the Go JSON contract (R6-05)")
     args = parser.parse_args()
     run = args.results
     if not (run / "compose.log").is_file():
@@ -68,7 +78,7 @@ def main() -> None:
             parser.exit(1, "No retained Compose log found\n")
         run = candidates[-1]
     try:
-        report = check(run)
+        report = check(run, args.include_inventory)
     except (ValueError, KeyError, TypeError, OSError) as error:
         parser.exit(1, f"FAILED: {error}\n")
     (run / "runtime-json.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

@@ -3,9 +3,11 @@ using Grpc.Health.V1;
 using Grpc.Net.Client.Configuration;
 using Inventory.V1;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Shop.Modules.Products.Contracts;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Products.Inventory;
 
@@ -17,6 +19,7 @@ internal static class InventoryRegistration
     /// </summary>
     public static IServiceCollection AddInventoryClient(this IServiceCollection services)
     {
+        services.TryAddScoped<CorrelationContext>();
         services.AddOptions<InventoryOptions>()
             .BindConfiguration(InventoryOptions.Section)
             .Validate(InventoryOptions.HasValidAddress,

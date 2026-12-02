@@ -1,4 +1,4 @@
-name: Requirement 6 metric collection
+name: Requirement 6 observability
 
 on:
   pull_request:
@@ -11,7 +11,11 @@ on:
       - src/Shop.Api/Shop.Api.csproj
       - src/Shop.Api/Dockerfile
       - src/Shop.SharedKernel/Diagnostics/**
+      - src/Modules/Products/Shop.Modules.Products/Inventory/**
       - src/Shop.Worker/**
+      - tests/Shop.Modules.Products.UnitTests/**
+      - warehouse
+      - docs/requirement-6/**
       - Directory.Packages.props
       - tests/proof/requirement-6/**
       - .github/workflows/observability.yml
@@ -50,4 +54,47 @@ jobs:
         with:
           name: requirement-6-collection
           path: artifacts/requirement-6/r6-03/
+          retention-days: 14
+
+  grpc-correlation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      GOTELEMETRY: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: warehouse/go.mod
+          cache-dependency-path: warehouse/go.sum
+      - name: Client metadata, retry and scope isolation
+        run: dotnet test tests/Shop.Modules.Products.UnitTests --logger 'trx;LogFileName=products.trx' --results-directory artifacts/requirement-6/r6-05/tests
+      - name: Go handlers, context isolation, privacy and PostgreSQL
+        working-directory: warehouse
+        run: |
+          go test -count=1 -json ./... > ../artifacts/requirement-6/r6-05/tests/go-tests.jsonl
+          go test -race -count=1 -json ./... > ../artifacts/requirement-6/r6-05/tests/go-race.jsonl
+          go vet ./...
+      - name: Shell syntax
+        run: |
+          bash -n tests/proof/requirement-6/baseline-checks.sh
+          bash -n tests/proof/requirement-6/grpc-correlation-checks.sh
+          bash -n tests/proof/requirement-6/grpc-correlation-scenarios.sh
+      - name: Real HTTP to Go success, stock refusal and deadline
+        run: bash tests/proof/requirement-6/grpc-correlation-checks.sh
+      - name: Validate actual .NET and Go application JSON
+        run: python3 tests/proof/requirement-6/check-json-logs.py --include-inventory artifacts/requirement-6/r6-05
+      - name: Upload evidence including failed runs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: requirement-6-grpc-correlation
+          path: artifacts/requirement-6/r6-05/
           retention-days: 14

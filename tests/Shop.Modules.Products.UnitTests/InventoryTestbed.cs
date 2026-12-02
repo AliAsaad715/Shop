@@ -12,6 +12,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 using Shop.Modules.Products.Contracts;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Products.UnitTests;
 
@@ -41,6 +42,10 @@ internal sealed class InventoryTestbed : IAsyncDisposable
     public HealthServiceImpl WarehouseHealth { get; }
 
     public IInventoryService Inventory { get; }
+
+    public CorrelationContext Correlation => _scope.ServiceProvider.GetRequiredService<CorrelationContext>();
+
+    public AsyncServiceScope CreateScope() => _app.CreateAsyncScope();
 
     public static async Task<InventoryTestbed> StartAsync(IDictionary<string, string?>? settings = null)
     {
