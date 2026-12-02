@@ -78,7 +78,8 @@ start_api() {
 }
 
 listening() { # listening <n> [since]: only log lines after a restart's Unix time count
-  docker logs ${2:+--since "$2"} "$PREFIX-api$1" 2>&1 | grep -q 'Now listening on' && return 0
+  docker logs ${2:+--since "$2"} "$PREFIX-api$1" 2>/dev/null |
+    jq -Res 'split("\n") | any(.[]; fromjson? | .event == "HostListening")' >/dev/null && return 0
   [[ $(docker inspect -f '{{.State.Running}}' "$PREFIX-api$1") == true ]] ||
     fail "api$1 stopped while starting: $(docker logs "$PREFIX-api$1" 2>&1 | grep -m 1 -E 'Exception|fail:' || true)"
   return 1

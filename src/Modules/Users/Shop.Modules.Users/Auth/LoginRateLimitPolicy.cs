@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Users.Auth;
 
@@ -29,7 +30,7 @@ internal sealed class LoginRateLimitPolicy(
         // The marker belongs to this request only; no quota or client state is kept in the static key.
         if (httpContext.Items.TryAdd(PartitionLogged, true))
         {
-            logger.LogInformation("Login rate-limit partition {ClientIp} trace {TraceId}", key,
+            logger.LogInformation(ShopLogEvents.LoginRateLimitPartition, "Login rate-limit partition {ClientIp} trace {TraceId}", key,
                 Activity.Current?.Id ?? httpContext.TraceIdentifier);
         }
         return RateLimitPartition.Get(key, clientIp => new RedisLoginRateLimiter(clientIp, options.Value, store, logger));

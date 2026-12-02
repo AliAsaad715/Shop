@@ -283,7 +283,8 @@ wait_for 60 'api2 up=0 while api1/api3 and RabbitMQ remain up' up_state down 0
 http "$PROM/api/v1/targets?state=active" >"$RESULTS/targets-down.json"
 jq -e '(.data.activeTargets | length) == 4 and any(.data.activeTargets[];
   .labels.replica == "api2" and .health == "down")' "$RESULTS/targets-down.json" >/dev/null || fail 'Stopped replica disappeared from static targets'
-dc start api2 >"$RESULTS/api2-start.txt" 2>&1
+# Compose start also starts dependencies, including the exited one-shot migrator. Recover only this replica.
+docker start "$(dc ps -a -q api2)" >"$RESULTS/api2-start.txt" 2>&1
 wait_for 90 'api2 recovered under its original labels' up_state recovered 1
 passed 'stopped api2 retained its target and recovered without configuration changes'
 

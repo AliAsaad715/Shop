@@ -19,7 +19,7 @@ public static class BrowserSecurityExtensions
                 .WithOrigins(frontend.Value.AllowedOrigins)
                 .AllowAnyHeader()
                 .AllowAnyMethod()
-                .WithExposedHeaders("Location", "Retry-After")));
+                .WithExposedHeaders("Location", "Retry-After", "X-Correlation-ID")));
 
         services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(180));
         services.AddHttpsRedirection(options => options.RedirectStatusCode = StatusCodes.Status307TemporaryRedirect);

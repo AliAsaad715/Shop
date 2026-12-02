@@ -6,7 +6,7 @@ namespace Shop.Api.Instances;
 /// Which API instance this is (task R5-03). Compose runs three, api1 to api3, and sets INSTANCE_NAME on each. It goes
 /// into the X-Instance header of every response, so a load test through Nginx can count which instance answered, and
 /// into the name of the instance's RabbitMQ connection. Unset, as in a local dotnet run or the tests, nothing changes.
-/// Log lines need nothing more: Compose already starts each one with the container's name, such as api2-1.
+/// R6-04 also uses the name in each JSON log event's instance field.
 /// </summary>
 public static partial class InstanceName
 {

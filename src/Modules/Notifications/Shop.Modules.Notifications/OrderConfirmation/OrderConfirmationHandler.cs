@@ -5,6 +5,7 @@ using Shop.Messaging.Consuming;
 using Shop.Modules.Notifications.Email;
 using Shop.Modules.Notifications.Processing;
 using Shop.Modules.Orders.Contracts;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Notifications.OrderConfirmation;
 
@@ -48,7 +49,7 @@ internal sealed class OrderConfirmationHandler(
 
         if (await processed.ContainsAsync(messageId, cancellationToken))
         {
-            logger.LogInformation("Message {MessageId} was handled before; acknowledging it without sending again", messageId);
+            logger.LogInformation(ShopLogEvents.EmailDuplicateIgnored, "Message {MessageId} already completed: {Outcome}", messageId, "success");
             return MessageOutcome.Done;
         }
 
@@ -59,7 +60,8 @@ internal sealed class OrderConfirmationHandler(
         }
 
         await processed.RecordAsync(messageId, message.Type, cancellationToken);
-        logger.LogInformation("Sent the confirmation for order {OrderId}", order.OrderId);
+        logger.LogInformation(ShopLogEvents.EmailCompleted, "Sent order {OrderId} message {MessageId}: {Outcome}",
+            order.OrderId, messageId, "success");
         return MessageOutcome.Done;
     }
 

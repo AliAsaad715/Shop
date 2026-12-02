@@ -139,14 +139,15 @@ say "migrator exited 0 before every API instance and worker started; api2/api3 n
 
 step "2. Only migrator initializes; runtime hosts never migrate or seed"
 docker compose logs --no-log-prefix migrator >"$WORK/migrator.log" 2>&1
-grep -q 'Database initialization completed' "$WORK/migrator.log" || fail "no successful initialization log"
+jq -Res 'split("\n") | any(.[]; fromjson? | .event == "DatabaseInitializationCompleted")' "$WORK/migrator.log" >/dev/null || fail "no successful initialization log"
+initialization_events() {
+  jq -Rc 'fromjson? | select(.event == "DatabaseInitializationStarted" or .event == "ModuleSeedingStarted"
+    or .event == "DatabaseInitializationCompleted" or (.source // "" | startswith("Microsoft.EntityFrameworkCore.Migrations")))'
+}
 for service in api1 api2 api3 worker; do
   logs=$(docker compose logs --no-log-prefix "$service" 2>&1)
-  ! grep -q -E 'Applying migration|No migrations were applied|Running module seeder|Seeded admin account|Seeded [0-9]+ demo products|Demo catalog already present' \
-    <<<"$logs" || fail "$service migrated or seeded at startup"
-  say "$service: $(grep -c 'Applying migration' <<<"$logs" || true) migrations applied," \
-    "$(grep -c -E 'Seeded admin account|Seeded [0-9]+ demo products' <<<"$logs" || true) seeding steps," \
-    "$(grep -c 'Unhandled exception' <<<"$logs" || true) crashes"
+  [[ -z $(initialization_events <<<"$logs") ]] || fail "$service migrated or seeded at startup"
+  say "$service: zero migration/seeding events at runtime"
 done
 say "worker restarts: $(for id in $(docker compose ps -q worker); do docker inspect -f '{{.RestartCount}}' "$id"; done | paste -sd ' ')" \
   "(notifications schema prepared by migrator)"
@@ -191,7 +192,7 @@ emailed() { [[ $(curl -s "$MAILPIT/api/v1/search?query=to:$customer" | jq -r '.m
 for _ in $(seq 60); do emailed && break; sleep 0.5; done
 emailed || fail "the confirmation email never arrived"
 say "POST /api/v1/orders: $status from $(tr -d '\r' <"$WORK/order.headers" | sed -n 's/^[Xx]-[Ii]nstance: //p');" \
-  "its email sent by $(docker compose logs worker 2>&1 | grep "Sent the confirmation for order $order" | awk '{ print $1 }' | head -n 1)"
+  "its email sent by $(docker compose logs --no-log-prefix --no-color worker 2>/dev/null | jq -Rr --arg order "$order" 'fromjson? | select(.event == "EmailCompleted" and .order_id == $order) | .instance' | head -n 1)"
 if docker image inspect grafana/k6:2.3.0 >/dev/null 2>&1; then
   cat >"$WORK/k6.js" <<'EOF'
 import http from 'k6/http';
@@ -212,8 +213,11 @@ export default function () {
 }
 EOF
   # As this user, like perf/run.sh: the work folder is private to it
-  docker run --rm --network "${PROJECT}_default" -u "$(id -u):$(id -g)" -e API_URL=http://nginx \
-    -v "$WORK:/scripts:ro" grafana/k6:2.3.0 run --quiet /scripts/k6.js >"$WORK/k6.txt" 2>&1 ||
+  k6_work=$WORK
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) k6_work=$(cygpath -m "$WORK") ;; esac
+  # Preserve container paths at the native Docker boundary, as in scalability-checks.sh.
+  MSYS_NO_PATHCONV=1 docker run --rm --network "${PROJECT}_default" -u "$(id -u):$(id -g)" -e API_URL=http://nginx \
+    --mount "type=bind,source=$k6_work,target=/scripts,readonly" grafana/k6:2.3.0 run --quiet /scripts/k6.js >"$WORK/k6.txt" 2>&1 ||
     { cat "$WORK/k6.txt" >&2; fail "k6 failed"; }
   counts=$(grep -A1 'answered_by{instance' "$WORK/k6.txt" | sed -n 's/.*count=\([0-9]*\).*/\1/p' | paste -sd ' ')
   [[ $(wc -w <<<"$counts") == 3 ]] || fail "k6 counted no answers: $(head -n 3 "$WORK/k6.txt")"
@@ -225,13 +229,21 @@ else
 fi
 
 step "6. Explicit initialization is repeatable; restarting runtime hosts never initializes"
+catalog_snapshot() {
+  docker compose exec -T postgres sh -c 'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT coalesce(json_agg(to_jsonb(p) ORDER BY p.id), '[]'::json) FROM products.products p;
+SQL
+}
+catalog_before=$(catalog_snapshot)
+[[ $catalog_before != '[]' && -n $catalog_before ]] || fail 'the demo catalog is missing before repeated initialization'
 docker compose run --rm --no-deps migrator >"$WORK/repeated-migrator.log" 2>&1 || fail "repeated initialization failed"
-grep -q 'Demo catalog already present' "$WORK/repeated-migrator.log" || fail "demo catalog was not preserved"
+[[ $(catalog_snapshot) == "$catalog_before" ]] || fail 'demo catalog was not preserved'
+jq -Res 'split("\n") | any(.[]; fromjson? | .event == "DatabaseInitializationCompleted")' "$WORK/repeated-migrator.log" >/dev/null ||
+  fail 'repeated initialization has no completion event'
 initial_started=$(docker inspect -f '{{.State.StartedAt}}' "$migrator")
 docker compose restart api1 api2 api3 worker >"$WORK/restart.log" 2>&1
 docker compose up -d --no-build --no-deps --wait api1 api2 api3 worker >>"$WORK/restart.log" 2>&1 || fail "runtime restart failed"
 [[ $(docker inspect -f '{{.State.StartedAt}}' "$migrator") == "$initial_started" ]] || fail "runtime restart reran migrator"
-! docker compose logs --no-log-prefix api1 api2 api3 worker 2>&1 |
-  grep -q -E 'Applying migration|No migrations were applied|Running module seeder|Seeded admin account|Seeded [0-9]+ demo products|Demo catalog already present' ||
+[[ -z $(docker compose logs --no-log-prefix api1 api2 api3 worker 2>&1 | initialization_events) ]] ||
   fail "a runtime host migrated or seeded after restarting"
 say "explicit rerun preserved the catalog; all six runtime hosts restarted without initialization"

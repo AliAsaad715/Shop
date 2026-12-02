@@ -164,3 +164,33 @@ and response files are removed; the printed scratch folder retains only publish 
 
 The observability workflow performs the same real proof and uploads evidence for 14 days. The R5 full-stack
 runners and `baseline-checks.sh` now set `PROMETHEUS_PORT=0` so they can coexist with a regular collector on `9090`.
+
+## R6-04: JSON logging and correlation ingress
+
+See [the logging contract](../../../docs/requirement-6/json-logging-ingress.md) for accepted IDs, response headers,
+scope lifetime, safe fields and stable event names. Run the focused checks with:
+
+```bash
+dotnet test tests/Shop.Api.IntegrationTests --filter 'FullyQualifiedName~CorrelationIngressTests|FullyQualifiedName~JsonLoggingTests|FullyQualifiedName~StructuredLoggingApiTests' \
+  --logger 'trx;LogFileName=r6-04-focused.trx' --results-directory artifacts/requirement-6/r6-04
+```
+
+The full API suite also exercises migrator/importer JSON process output and existing security/metrics tests.
+Run Notifications and Architecture tests and the R6-01/R6-03 Compose proofs as described in the logging contract.
+Run heavy Docker proofs sequentially. The baseline's worker success evidence now selects `EmailCompleted` and
+`order_id` from JSON; old free-text matches no longer establish delivery. R4 deduplication and R5 readiness,
+initialization, trusted-proxy and connection-exhaustion checks also read stable events/typed fields.
+
+To inspect application events in a running stack, use `docker compose logs --no-log-prefix --no-color api1 api2 api3 worker`.
+Compose's normal display prefixes and `--timestamps` are transport decoration; the application payload is one JSON
+object per line. End-to-end ID propagation and the complete application/proxy privacy proof remain in R6-05/06/09.
+
+After the collection proof, validate its retained .NET container output with Python 3 (stdlib only):
+
+```bash
+python3 tests/proof/requirement-6/check-json-logs.py artifacts/requirement-6/r6-03
+```
+
+This also runs in observability CI. It requires each application service and real per-replica HTTP events,
+checks the allowlist/IDs/UTC timestamps, and rejects non-JSON native diagnostics. API/worker runtime images
+include the GSSAPI dependency needed to avoid Npgsql's native missing-library messages.

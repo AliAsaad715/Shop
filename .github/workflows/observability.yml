@@ -9,6 +9,9 @@ on:
       - src/Shop.Api/Monitoring/**
       - src/Shop.Api/Program.cs
       - src/Shop.Api/Shop.Api.csproj
+      - src/Shop.Api/Dockerfile
+      - src/Shop.SharedKernel/Diagnostics/**
+      - src/Shop.Worker/**
       - Directory.Packages.props
       - tests/proof/requirement-6/**
       - .github/workflows/observability.yml
@@ -39,6 +42,8 @@ jobs:
           bash -n tests/proof/requirement-5/scalability-checks.sh
       - name: Real targets, zero queue, replica recovery and durable history
         run: bash tests/proof/requirement-6/collection-checks.sh
+      - name: Validate actual application JSON logs
+        run: python3 tests/proof/requirement-6/check-json-logs.py artifacts/requirement-6/r6-03
       - name: Upload evidence including failed runs
         if: always()
         uses: actions/upload-artifact@v7

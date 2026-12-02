@@ -75,7 +75,7 @@ if [[ $MODE == after ]]; then
     docker run --rm --name "$PREFIX-import" --network "$NETWORK" "${COMMON[@]}" "${S3[@]}" \
       -v "$PREFIX-local1:/legacy-images:ro" -e Images__RootPath=/legacy-images "$IMAGE" --import-images \
       >"$WORK/import$round.log" 2>&1 || { cat "$WORK/import$round.log" >&2; fail import; }
-    grep 'Image import completed' "$WORK/import$round.log" | sed 's/^/   /'
+    jq -Rse '[split("\n")[] | fromjson? | select(.event == "ImageImportCompleted" and .outcome == "success")] | first' "$WORK/import$round.log"
   done
   docker run --rm --name "$PREFIX-migrator" --network "$NETWORK" "${COMMON[@]}" "${S3[@]}" \
     "$IMAGE" --migrate-and-seed >"$WORK/s3-migrator.log" 2>&1 || { cat "$WORK/s3-migrator.log" >&2; fail 'S3 migrator'; }
@@ -87,7 +87,10 @@ start_api() {
     -e INSTANCE_NAME="api$n" -e ReverseProxy__Enabled=true -e ReverseProxy__TrustedNetworks__0="$subnet" \
     "${storage[@]}" "$IMAGE" >/dev/null
 }
-listening() { docker logs "$PREFIX-api$1" 2>&1 | grep -q 'Now listening on'; }
+listening() {
+  if [[ $MODE == before ]]; then docker logs "$PREFIX-api$1" 2>&1 | grep -q 'Now listening on';
+  else docker logs "$PREFIX-api$1" 2>/dev/null | jq -Res 'split("\n") | any(.[]; fromjson? | .event == "HostListening")' >/dev/null; fi
+}
 for n in 1 2 3; do start_api "$n"; wait_for "api$n" 60 listening "$n"; done
 docker run -d --name "$PREFIX-nginx" --network "$NETWORK" -p 127.0.0.1:58087:80 \
   -v "$PWD/deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.30.7-alpine >/dev/null
