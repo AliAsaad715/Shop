@@ -10,6 +10,7 @@ PROOF_ID=r6-01
 [[ $CORRELATION_PROOF != true ]] || PROOF_ID=r6-05
 [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} != true ]] || PROOF_ID=r6-06
 [[ ${R6_ALERT_PROOF:-false} != true ]] || PROOF_ID=r6-08
+[[ ${R6_PRIVACY_PROOF:-false} != true ]] || PROOF_ID=r6-09
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
 PROJECT="shop-$PROOF_ID-${RUN_ID,,}"
 RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/$PROOF_ID"}
@@ -19,6 +20,11 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/$PROJECT.XXXXXX")
 STARTED=$(date -u +%FT%TZ)
 STAGE=prerequisites STATUS=failed REASON='Run did not finish' OWNED=false CLEANED=false
 TOKEN='' JWT_SIGNING_KEY='' S3_SECRET_KEY='' TEST_PASSWORD='R6-Check-Pass-123!'
+if [[ ${R6_PRIVACY_PROOF:-false} == true ]]; then
+  TEST_PASSWORD="R609-Pass-${RUN_ID}!"
+  PRIVACY_TOKEN="R609-Token-${RUN_ID}"
+  PRIVACY_COOKIE="R609-Cookie-${RUN_ID}"
+fi
 readonly PRODUCT=019a2180-0000-7000-8000-000000000202
 readonly EMAIL_QUEUE=email.order-confirmation DLQ=email.order-confirmation.dlq
 : >"$RESULTS/checks.jsonl"
@@ -94,7 +100,21 @@ finish() {
       [[ -z ${RECEIVER:-} ]] || http "$RECEIVER/events" >"$RESULTS/receiver-final.json" 2>/dev/null || true
     fi
     # Capture the failed state BEFORE deleting only this run's project and images.
-    dc logs --no-color --timestamps 2>&1 | redact >"$RESULTS/compose.log"
+    if [[ ${R6_PRIVACY_PROOF:-false} == true ]]; then
+      # Scan raw stdout AND stderr before any artifact redaction. Keep credential-bearing files private.
+      if dc logs --no-color --timestamps >"$WORK/privacy-raw.log" 2>&1; then
+        if ! python3 "$ROOT/tests/proof/requirement-6/check-log-privacy.py" "$WORK/privacy-raw.log" \
+          "$WORK/privacy-secrets.json" "$RESULTS/privacy-cases.json" "$RESULTS/privacy.json"; then
+          STATUS=failed REASON='Raw log privacy validation failed; see privacy.json'
+        fi
+      else
+        STATUS=failed REASON='Could not capture raw Compose logs'
+      fi
+      # Never upload a leaking raw log, even on failure. The report contains counts, never secret values/lines.
+      if [[ $STATUS == passed ]]; then redact <"$WORK/privacy-raw.log" >"$RESULTS/compose.log"; fi
+    else
+      dc logs --no-color --timestamps 2>&1 | redact >"$RESULTS/compose.log"
+    fi
     # Compose only retains the current container's output after the controlled warehouse recreate.
     if [[ -f $RESULTS/inventory-before-delay.log ]]; then
       cat "$RESULTS/inventory-before-delay.log" >>"$RESULTS/compose.log"
@@ -149,7 +169,8 @@ finish() {
   # Only credential-bearing scratch files belong here; remove named files, never a recursive computed path.
   rm -f "$WORK/empty.env" "$WORK/override.yaml" "$WORK/effective.json" "$WORK/order.headers" "$WORK/order.json" \
     "$WORK/login.json" "$WORK/mail.json" "$WORK/mail-search.json" "$WORK/grpc.headers" "$WORK/grpc-response.json" \
-    "$WORK/alert-override.yaml" "$WORK/alert-api-override.yaml" "$WORK/alert-prometheus.yml" "$WORK/alert-token.txt" "$WORK/k6-summary.json"
+    "$WORK/alert-override.yaml" "$WORK/alert-api-override.yaml" "$WORK/alert-prometheus.yml" "$WORK/alert-token.txt" "$WORK/k6-summary.json" \
+    "$WORK/privacy-raw.log" "$WORK/privacy-secrets.json" "$WORK/privacy-secrets-next.json" "$WORK/privacy-response.json" "$WORK/privacy.headers"
   rmdir "$WORK" 2>/dev/null
   printf '\n%s: %s\nArtifacts: %s\n' "${STATUS^^}" "$REASON" "$RESULTS"
   [[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || printf 'Scratch publish folder: %s\n' "$WORK"
@@ -161,6 +182,7 @@ trap 'REASON="Command failed during $STAGE at line $LINENO"; exit 1' ERR
 trap 'REASON="Run interrupted during $STAGE"; exit 1' INT TERM
 
 for tool in docker git jq curl; do type -P "$tool" >/dev/null || fail "$tool is required"; done
+[[ ${R6_PRIVACY_PROOF:-false} != true ]] || type -P python3 >/dev/null || fail 'python3 is required for raw log privacy checks'
 [[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || type -P dotnet >/dev/null || fail 'dotnet is required for host publish'
 docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable; start Docker Desktop (Linux containers) and rerun'
 docker compose version >/dev/null || fail 'Docker Compose v2 or later is required'
@@ -453,5 +475,8 @@ if [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} == true ]]; then
 fi
 if [[ ${R6_ALERT_PROOF:-false} == true ]]; then
   source "$ROOT/tests/proof/requirement-6/alert-scenarios.sh"
+fi
+if [[ ${R6_PRIVACY_PROOF:-false} == true ]]; then
+  source "$ROOT/tests/proof/requirement-6/log-privacy-scenarios.sh"
 fi
 STATUS=passed REASON="All ${PROOF_ID^^} baseline checks passed" STAGE=complete

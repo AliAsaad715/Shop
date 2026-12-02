@@ -19,16 +19,20 @@ namespace Shop.Api.IntegrationTests;
 public sealed class StructuredLoggingApiTests(R409ApiFixture fixture)
 {
     [Fact]
-    public async Task RealProgramKeepsCallerIdsOnOrdersValidationAuthorizationAndMappedFailuresAcrossThreeReplicas()
+    public async Task R609RealProgramKeepsUsefulEventsAndExcludesDistinctSecretsOnSuccessValidationAuthenticationAndExceptions()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-        const string marker = "fake-r604-password-token-cookie-marker";
+        var password = "R609-Password-" + Guid.NewGuid().ToString("N");
+        var token = "R609-Token-" + Guid.NewGuid().ToString("N");
+        var cookie = "R609-Cookie-" + Guid.NewGuid().ToString("N");
+        var connectionString = "Host=private.invalid;Password=" + password;
         for (var index = 1; index <= 3; index++)
         {
             var name = $"api{index}";
             var logs = new JsonLogCapture("api", name);
             await using var parent = await fixture.CreateApiAsync(timeout.Token);
-            var inventory = new FailingInventory();
+            var inventory = new FailingInventory(connectionString + " " + token + " " + cookie);
+            var issuedTokens = new List<string>();
             var factory = parent.WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("INSTANCE_NAME", name);
@@ -49,13 +53,13 @@ public sealed class StructuredLoggingApiTests(R409ApiFixture fixture)
             }
             using (var response = await SendOrderAsync(Guid.NewGuid().ToString("N"), authenticated: false))
                 Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-            using (var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/auth/register?token={marker}")
+            using (var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/auth/register?token={token}")
             {
-                Content = JsonContent.Create(new { email = "invalid", password = marker }),
+                Content = JsonContent.Create(new { email = "invalid", password }),
             })
             {
-                request.Headers.Add("Cookie", $"session={marker}");
-                request.Headers.Add("X-Unknown-Secret", marker);
+                request.Headers.Add("Cookie", $"session={cookie}");
+                request.Headers.Add("X-Unknown-Secret", token);
                 using var response = await client.SendAsync(request, timeout.Token);
                 Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
                 Assert.True(CorrelationId.TryNormalize(Assert.Single(response.Headers.GetValues(CorrelationId.HeaderName)), out _));
@@ -79,31 +83,40 @@ public sealed class StructuredLoggingApiTests(R409ApiFixture fixture)
             Assert.All(completed, entry => Assert.Equal(name, entry.GetProperty("instance").GetString()));
             Assert.Equal(successId, completed[0].GetProperty("correlation_id").GetString());
             Assert.Equal(failedId, completed[3].GetProperty("correlation_id").GetString());
-            Assert.DoesNotContain(marker, string.Join('\n', logs.Lines));
+            var raw = string.Join('\n', logs.Lines);
+            foreach (var secret in new[] { password, token, cookie, connectionString }.Concat(issuedTokens))
+                Assert.DoesNotContain(secret, raw);
+            Assert.Contains(logs.Events, entry => entry.TryGetProperty("exception_type", out var type)
+                && type.GetString() == typeof(InvalidOperationException).FullName);
             Assert.Contains(logs.Events, entry => entry.GetProperty("event").GetString() == "RequestFailed"
                 && entry.GetProperty("correlation_id").GetString() == failedId);
 
             async Task<HttpResponseMessage> SendOrderAsync(string id, bool authenticated)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/orders?token={marker}")
+                using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/orders?token={token}")
                 {
-                    Content = JsonContent.Create(new { lines = new[] { new { productId = R409ApiFactory.R409Catalog.Book.Id, quantity = 1 } } }),
+                    Content = JsonContent.Create(new { lines = new[] { new { productId = R409ApiFactory.R409Catalog.Book.Id, quantity = 1 } }, password, token }),
                 };
                 request.Headers.Add(CorrelationId.HeaderName, id.ToUpperInvariant());
-                request.Headers.Add("Cookie", $"session={marker}");
-                if (authenticated) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", parent.Token(Guid.NewGuid(), Roles.Customer));
-                else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", marker);
+                request.Headers.Add("Cookie", $"session={cookie}");
+                if (authenticated)
+                {
+                    var jwt = parent.Token(Guid.NewGuid(), Roles.Customer);
+                    issuedTokens.Add(jwt);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+                }
+                else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 return await client.SendAsync(request, timeout.Token);
             }
         }
     }
 
-    private sealed class FailingInventory : IInventoryService
+    private sealed class FailingInventory(string exceptionMessage) : IInventoryService
     {
         internal bool Fail { get; set; }
         public Task<int> GetAvailableAsync(Guid productId, CancellationToken ct) => Task.FromResult(100);
         public Task ReleaseAsync(Guid orderId, CancellationToken ct) => Task.CompletedTask;
         public Task<ReserveResult> ReserveAsync(Guid orderId, IReadOnlyList<StockLine> lines, CancellationToken ct) =>
-            Fail ? throw new InvalidOperationException("fake-r604-password-token-cookie-marker") : Task.FromResult(new ReserveResult(success: true));
+            Fail ? throw new InvalidOperationException(exceptionMessage) : Task.FromResult(new ReserveResult(success: true));
     }
 }
