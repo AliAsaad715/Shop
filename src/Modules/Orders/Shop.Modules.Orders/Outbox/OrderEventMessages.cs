@@ -15,7 +15,7 @@ internal static class OrderEventMessages
     // camelCase, like the API
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public static OutboxMessage ToOutboxMessage(OrderEvent orderEvent) => orderEvent switch
+    public static OutboxMessage ToOutboxMessage(OrderEvent orderEvent, string? correlationId = null) => orderEvent switch
     {
         OrderPlaced placed => new OutboxMessage(
             ShopTopology.RoutingKeys.OrderPlaced,
@@ -23,13 +23,13 @@ internal static class OrderEventMessages
                 placed.OrderId, placed.CustomerId, placed.CustomerEmail, placed.Status.ToString(), placed.Total,
                 [.. placed.Lines.Select(line => new OrderPlacedLine(line.ProductId, line.ProductName, line.UnitPrice, line.Quantity, line.LineTotal))],
                 placed.Version, placed.OccurredAt), Json),
-            placed.OccurredAt),
+            placed.OccurredAt, correlationId),
         OrderStatusChanged changed => new OutboxMessage(
             ShopTopology.RoutingKeys.OrderStatusChanged,
             JsonSerializer.Serialize(new OrderStatusChangedEvent(
                 changed.OrderId, changed.CustomerId, changed.FromStatus.ToString(), changed.ToStatus.ToString(),
                 changed.Version, changed.ChangedBy, changed.OccurredAt), Json),
-            changed.OccurredAt),
+            changed.OccurredAt, correlationId),
         _ => throw new UnreachableException($"No outbox message is defined for {orderEvent.GetType().Name}."),
     };
 }

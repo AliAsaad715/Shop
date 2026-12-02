@@ -1,5 +1,19 @@
 # Requirement 6 proof kit
 
+## R6-06 and R6-07
+
+```bash
+bash tests/proof/requirement-6/outbox-correlation-checks.sh
+bash tests/proof/requirement-6/dashboard-checks.sh
+```
+
+Both reuse disposable R6 stacks and publish timestamped evidence without changing the developer's stack. The first
+records a complete order timeline and broker-outage recovery. The second runs the existing collection checks plus
+real Grafana provisioning, all panel queries, no-traffic semantics and dashboard recovery after recreation.
+Artifacts: artifacts/requirement-6/r6-06/ and r6-07/. See
+[outbox correlation](../../../docs/requirement-6/outbox-correlation.md) and
+[Grafana](../../../docs/requirement-6/grafana-dashboard.md) for contracts, integration tests and startup instructions.
+
 ## R6-05: HTTP to Go correlation
 
 Run `bash tests/proof/requirement-6/grpc-correlation-checks.sh`, then

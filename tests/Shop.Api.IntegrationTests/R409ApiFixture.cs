@@ -218,7 +218,7 @@ internal sealed class R409ApiFactory(string connectionString, Dictionary<string,
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand("""
-            SELECT m.id, m.type, m.payload::text, m.published_at, m.attempts
+            SELECT m.id, m.type, m.payload::text, m.published_at, m.attempts, m.correlation_id
             FROM orders.outbox_messages m
             JOIN orders.orders o ON o.id = @orderId
             WHERE m.payload->>'orderId' = @orderText AND m.type = @type
@@ -229,12 +229,12 @@ internal sealed class R409ApiFactory(string connectionString, Dictionary<string,
         await using var reader = await command.ExecuteReaderAsync(ct);
         Assert.True(await reader.ReadAsync(ct), $"Missing order or {type} outbox row for {orderId}.");
         var row = new OutboxRow(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
-            reader.IsDBNull(3) ? null : reader.GetDateTime(3), reader.GetInt32(4));
+            reader.IsDBNull(3) ? null : reader.GetDateTime(3), reader.GetInt32(4), reader.GetString(5));
         Assert.False(await reader.ReadAsync(ct), $"Multiple {type} rows for {orderId}.");
         return row;
     }
 
-    internal sealed record OutboxRow(Guid Id, string Type, string Payload, DateTime? PublishedAt, int Attempts);
+    internal sealed record OutboxRow(Guid Id, string Type, string Payload, DateTime? PublishedAt, int Attempts, string CorrelationId);
 
     internal sealed class R409Catalog : IProductCatalog
     {

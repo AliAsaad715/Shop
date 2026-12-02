@@ -76,6 +76,8 @@ public sealed class R409EndToEndTests(R409ApiFixture fixture, ITestOutputHelper 
     [Fact]
     public Task AnHttpOrderReturns201WhileRabbitMqIsDownAndItsOutboxPublishesAfterRecovery() => RunAsync(async ct =>
     {
+        var correlation = Guid.NewGuid().ToString("N");
+        _client.DefaultRequestHeaders.Add("X-Correlation-ID", correlation);
         var needsRestart = false;
         try
         {
@@ -88,12 +90,16 @@ public sealed class R409EndToEndTests(R409ApiFixture fixture, ITestOutputHelper 
             var orderId = await PlaceAsync(customer, ct);
             var pending = await _api.OutboxAsync(orderId, ShopTopology.RoutingKeys.OrderPlaced, ct);
             Assert.Null(pending.PublishedAt);
+            Assert.Equal(correlation, pending.CorrelationId);
 
             await fixture.BrokerApplicationAsync(start: true, ct);
             needsRestart = false;
             var published = await PublishedAsync(orderId, ct);
             Assert.Equal(pending.Id, published.Id);
-            AssertStoredCopy(published, await fixture.EmailAsync(ct));
+            var email = await fixture.EmailAsync(ct);
+            AssertStoredCopy(published, email);
+            Assert.Equal(correlation, email.BasicProperties.CorrelationId);
+            Assert.Equal(correlation, published.CorrelationId);
             await ReadyAsync(ct);
 
             // The exclusive live queue may recover after the relay publishes. The durable email copy proves

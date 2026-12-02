@@ -187,6 +187,32 @@ services:
       start_period: 10s
       start_interval: 1s
 
+  # R6-07: provisioned from Git; it queries Prometheus over the private network, never through Nginx.
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-Shop-Grafana-Local-123!}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
   # The email worker (task R4-03): consumes order confirmations from RabbitMQ in its own container, so stopping it
   # never touches the API, and the emails wait in the queue meanwhile. The migrator prepares its notifications schema.
   # Three of them share the queue (task R5-03): RabbitMQ gives each message to one. These act on all three:
@@ -445,3 +471,4 @@ volumes:
   inventory-db-data:
   rabbitmq-data:
   prometheus-data:
+  grafana-data:

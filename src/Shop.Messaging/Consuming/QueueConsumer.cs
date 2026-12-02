@@ -228,15 +228,26 @@ internal sealed class QueueConsumer<THandler>(
     private async Task<MessageOutcome?> HandleAsync(BasicDeliverEventArgs delivery)
     {
         var properties = delivery.BasicProperties;
+        var messageId = Guid.TryParse(properties.MessageId, out var id) ? (Guid?)id : null;
+        var origin = properties.Headers?.TryGetValue(MessageCorrelation.OriginHeader, out var header) == true
+            ? header switch { string text => text, byte[] bytes => Encoding.UTF8.GetString(bytes), _ => null } : null;
+        var correlation = MessageCorrelation.Resolve(properties.CorrelationId, messageId, origin);
+        // A separate async log scope for EVERY delivery, including retries and legacy messages. Never an HTTP scope.
+        using var logScope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["correlation_id"] = correlation.Id, ["correlation_origin"] = correlation.Origin,
+            ["MessageId"] = messageId,
+            ["Attempt"] = (delivery.Redelivered ? FailedDeliveries(properties) : 0) + 1,
+        });
         // A first delivery has no failures behind it, whatever its headers say: a message moved back from the
         // dead-letter queue still carries the x-delivery-count it had there, while RabbitMQ counts afresh
         var message = new ReceivedMessage(
-            Guid.TryParse(properties.MessageId, out var id) ? id : null,
+            messageId,
             // Direct queue delivery uses the queue name as routing key. Keep the logical event type, and accept
             // older/untyped messages that used the event routing key before the direct email route was introduced.
             string.IsNullOrWhiteSpace(properties.Type) ? delivery.RoutingKey : properties.Type,
             delivery.Body.ToArray(),
-            delivery.Redelivered ? FailedDeliveries(properties) : 0);
+            delivery.Redelivered ? FailedDeliveries(properties) : 0, correlation.Id, correlation.Origin);
 
         try
         {

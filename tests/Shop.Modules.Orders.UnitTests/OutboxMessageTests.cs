@@ -11,6 +11,19 @@ namespace Shop.Modules.Orders.UnitTests;
 /// </summary>
 public sealed class OutboxMessageTests
 {
+    [Fact]
+    public void MetadataKeepsTheNormalizedRequestIdSeparateFromTheMessageId()
+    {
+        var cid = "ABCDEF1234567890ABCDEF1234567890";
+        var row = new OutboxMessage("order.placed", "{}", DateTimeOffset.UtcNow, cid);
+        Assert.Equal(cid.ToLowerInvariant(), row.CorrelationId);
+        Assert.Equal("request", row.CorrelationOrigin);
+        Assert.NotEqual(row.Id.ToString("N"), row.CorrelationId);
+        var background = new OutboxMessage("order.placed", "{}", DateTimeOffset.UtcNow);
+        Assert.Equal(32, background.CorrelationId!.Length);
+        Assert.Equal("background", background.CorrelationOrigin);
+    }
+
     private static readonly DateTimeOffset _placedAt = new(2026, 11, 14, 9, 0, 0, TimeSpan.Zero);
     private static readonly Guid _book = Guid.Parse("019a2180-2000-7000-8000-000000000001");
 

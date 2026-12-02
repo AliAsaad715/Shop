@@ -6,8 +6,10 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 ROOT=$PWD
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-PROJECT="shop-r6-03-${RUN_ID,,}"
-RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/r6-03"}
+PROOF_ID=r6-03
+[[ ${R6_DASHBOARD_PROOF:-false} != true ]] || PROOF_ID=r6-07
+PROJECT="shop-$PROOF_ID-${RUN_ID,,}"
+RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/$PROOF_ID"}
 mkdir -p "$RESULTS_ROOT/$RUN_ID"
 RESULTS=$(cd "$RESULTS_ROOT/$RUN_ID" && pwd -P)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/$PROJECT.XXXXXX")
@@ -125,6 +127,8 @@ unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
 export SHOP_NETWORK_SUBNET=${COLLECTION_NETWORK_SUBNET:-172.30.61.0/24}
 export JWT_SIGNING_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+export GRAFANA_PORT=0
+export GRAFANA_ADMIN_USER=admin GRAFANA_ADMIN_PASSWORD=R6-Grafana-Proof-123!
 export API_PORT=0 PROMETHEUS_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
 export MAILPIT_UI_PORT=0 MAILPIT_SMTP_PORT=0 EMAIL_PROVIDER=Mailpit EMAIL_FROM='Shop <orders@shop.local>'
 export SMTP_HOST=unused.invalid SMTP_PORT=587 SMTP_SECURITY=StartTls SMTP_USER='' SMTP_PASSWORD=''
@@ -308,4 +312,7 @@ jq -n --arg before "$old_id" --arg after "$new_id" --arg volume "$new_volume" --
   --slurpfile history "$RESULTS/history-after.json" \
   '{old_container:$before,new_container:$after,volume:$volume,query_time:$at,historical_query:$history[0]}' >"$RESULTS/persistence.json"
 passed 'historical samples survived Prometheus container recreation'
-STATUS=passed REASON='All R6-03 metric collection checks passed' STAGE=complete
+if [[ ${R6_DASHBOARD_PROOF:-false} == true ]]; then
+  source "$ROOT/tests/proof/requirement-6/dashboard-scenarios.sh"
+fi
+STATUS=passed REASON="All $PROOF_ID collection/dashboard checks passed" STAGE=complete

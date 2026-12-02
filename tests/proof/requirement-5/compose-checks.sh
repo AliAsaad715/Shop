@@ -11,6 +11,7 @@
 # built before. Everything is removed at the end, even when a step fails. Needs Docker, the .NET SDK, curl, jq, a .env
 # with JWT_SIGNING_KEY (Compose reads it), and the images compose.yaml names; step 5 also uses grafana/k6:2.3.0.
 set -euo pipefail
+export GRAFANA_PORT=0
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export LC_ALL=C
 

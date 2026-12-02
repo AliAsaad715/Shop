@@ -9,6 +9,7 @@ using Shop.Modules.Orders.Reading;
 using Shop.Modules.Orders.Releases;
 using Shop.Modules.Orders.StatusChanges;
 using Shop.SharedKernel.Persistence;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Orders;
 
@@ -18,6 +19,7 @@ public static class OrdersModule
     {
         services.AddModuleDbContext<OrdersDbContext>(OrdersDbContext.Schema);
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<CorrelationContext>();
 
         // A release the warehouse can't take now is queued in pending_releases and retried in the background
         services.AddScoped<ReservationReleaser>();

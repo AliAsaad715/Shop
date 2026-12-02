@@ -2,11 +2,13 @@ using Microsoft.EntityFrameworkCore;
 using Shop.Modules.Orders.Domain;
 using Shop.Modules.Orders.Outbox;
 using Shop.Modules.Orders.Releases;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Orders.Data;
 
 /// <param name="outboxSignal">Wakes the outbox relay after a save writes events; null where no relay runs.</param>
-internal sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options, OutboxSignal? outboxSignal) : DbContext(options)
+internal sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options, OutboxSignal? outboxSignal,
+    CorrelationContext? correlation = null) : DbContext(options)
 {
     internal const string Schema = "orders";
 
@@ -58,7 +60,7 @@ internal sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options,
     {
         var messages = ChangeTracker.Entries<Order>()
             .SelectMany(entry => entry.Entity.DequeueEvents())
-            .Select(OrderEventMessages.ToOutboxMessage)
+            .Select(orderEvent => OrderEventMessages.ToOutboxMessage(orderEvent, correlation?.Id))
             .ToList();
         OutboxMessages.AddRange(messages);
         return messages.Count;

@@ -1,8 +1,10 @@
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
 using Shop.Messaging.Publishing;
 using Shop.Modules.Orders.Data;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Orders.Outbox;
 
@@ -16,12 +18,26 @@ internal readonly record struct OutboxPass(int Taken, int Published)
 /// One relay pass in one transaction: lock the oldest unpublished rows, publish them, and mark the ones RabbitMQ
 /// confirmed. A row it didn't confirm stays unpublished with one more attempt counted, and a later pass retries it.
 /// </summary>
-internal sealed class OutboxProcessor(OrdersDbContext db, IEventPublisher publisher, IOptions<OutboxOptions> options, TimeProvider time)
+internal sealed class OutboxProcessor(OrdersDbContext db, IEventPublisher publisher, IOptions<OutboxOptions> options,
+    TimeProvider time, ILogger<OutboxProcessor> logger)
 {
     private const int DeleteBatchSize = 1000;
 
     public async Task<OutboxPass> PublishPendingAsync(CancellationToken ct)
     {
+        // Commit legacy metadata BEFORE sending anything. A crash after a broker confirm cannot roll it back.
+        // Use the immutable row ID as a deterministic fallback; concurrent relays skip each other's locks.
+        await db.Database.ExecuteSqlAsync($"""
+            WITH legacy AS (
+                SELECT id FROM orders.outbox_messages
+                WHERE published_at IS NULL AND correlation_id IS NULL
+                ORDER BY occurred_at, id LIMIT {options.Value.BatchSize}
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE orders.outbox_messages AS message
+            SET correlation_id = replace(message.id::text, '-', ''), correlation_origin = 'legacy_outbox'
+            FROM legacy WHERE message.id = legacy.id
+            """, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
         // SKIP LOCKED: rows another instance's relay is publishing right now are skipped instead of waited for, so
@@ -40,8 +56,11 @@ internal sealed class OutboxProcessor(OrdersDbContext db, IEventPublisher publis
             return new OutboxPass(0, 0);
         }
 
+        // Also refresh an older entity already tracked by this DbContext after the SQL backfill.
+        foreach (var row in batch) row.EnsureCorrelation();
         var results = await publisher.PublishAsync(
-            [.. batch.Select(row => new OutgoingMessage(row.Id, row.Type, Encoding.UTF8.GetBytes(row.Payload), row.OccurredAt))], ct);
+            [.. batch.Select(row => new OutgoingMessage(row.Id, row.Type, Encoding.UTF8.GetBytes(row.Payload), row.OccurredAt,
+                row.CorrelationId, row.CorrelationOrigin))], ct);
         var outcomes = results.ToDictionary(result => result.MessageId);
 
         var now = time.GetUtcNow();
@@ -52,6 +71,12 @@ internal sealed class OutboxProcessor(OrdersDbContext db, IEventPublisher publis
             {
                 row.MarkPublished(now);
                 published++;
+                using var scope = logger.BeginScope(new Dictionary<string, object?>
+                {
+                    ["correlation_id"] = row.CorrelationId, ["correlation_origin"] = row.CorrelationOrigin,
+                });
+                logger.LogInformation(ShopLogEvents.OutboxPublished,
+                    "Broker confirmed message {MessageId} on attempt {Attempt}: {Outcome}", row.Id, row.Attempts, "success");
             }
             else
             {
