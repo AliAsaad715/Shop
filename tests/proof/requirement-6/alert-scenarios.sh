@@ -2,6 +2,8 @@
 step 'R6-08 start Prometheus, Alertmanager, the durable test receiver and isolated stub'
 export COMPOSE_PROFILES=observability-demo
 sed 's/email-backlog.yml/email-queue-full-demo.yml/' deploy/observability/prometheus.yml >"$WORK/alert-prometheus.yml"
+# baseline's umask 077 protects credentials, but this non-secret bind mount is read by Prometheus's nobody user.
+chmod a+r "$WORK/alert-prometheus.yml"
 cat >"$WORK/alert-override.yaml" <<EOF
 services:
   prometheus:
