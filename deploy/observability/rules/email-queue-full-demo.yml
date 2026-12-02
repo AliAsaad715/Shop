@@ -1,0 +1,15 @@
+groups:
+  - name: shop-email-capacity-demo
+    interval: 15s
+    rules:
+      # Loaded ONLY by the isolated observability-demo proof, which sets a real max-length of 30.
+      - alert: EmailQueueFull
+        expr: rabbitmq_detailed_queue_messages_ready{job="rabbitmq",queue="email.order-confirmation",vhost="/"} >= 30
+        for: 1m
+        labels:
+          severity: warning
+          service: email
+        annotations:
+          summary: 'Email queue {{ $labels.queue }} reached the isolated demo capacity'
+          threshold: At least 30 ready messages for 1m; isolated queue capacity is 30
+          first_check: 'Check stopped workers and SMTP for {{ $labels.queue }}, then resume the demo workers'

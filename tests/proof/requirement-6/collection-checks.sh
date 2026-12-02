@@ -74,7 +74,7 @@ finish() {
     services_snapshot
     dc down --volumes --remove-orphans >"$RESULTS/cleanup.txt" 2>&1
     if [[ $? == 0 ]]; then CLEANED=true; else STATUS=failed REASON='Compose cleanup failed; see cleanup.txt'; fi
-    for image in "$PROJECT-api" "$PROJECT-worker" "$PROJECT-inventory"; do
+    for image in "$PROJECT-api" "$PROJECT-worker" "$PROJECT-inventory" "$PROJECT-support"; do
       if docker image inspect "$image" >/dev/null 2>&1; then
         if ! docker image rm "$image" >>"$RESULTS/cleanup.txt" 2>&1; then
           CLEANED=false STATUS=failed REASON='Application image cleanup failed; see cleanup.txt'
@@ -104,8 +104,8 @@ finish() {
   else
     printf '{"status":"failed","reason":"jq is required; see summary.txt"}\n' >"$RESULTS/collection.json"
   fi
-  printf 'R6-03: %s\nRun: %s\nProject: %s\nStage: %s\nResult: %s\nCleanup: %s\n' \
-    "$STATUS" "$RUN_ID" "$PROJECT" "$STAGE" "$REASON" "$CLEANED" >"$RESULTS/summary.txt"
+  printf '%s: %s\nRun: %s\nProject: %s\nStage: %s\nResult: %s\nCleanup: %s\n' \
+    "${PROOF_ID^^}" "$STATUS" "$RUN_ID" "$PROJECT" "$STAGE" "$REASON" "$CLEANED" >"$RESULTS/summary.txt"
   rm -f "$WORK/empty.env" "$WORK/override.yaml" "$WORK/effective.json" "$WORK/headers" "$WORK/products.json" "$WORK/blocked.html"
   printf '\n%s: %s\nArtifacts: %s\nScratch publish folder: %s\n' "${STATUS^^}" "$REASON" "$RESULTS" "$WORK"
   [[ $STATUS == passed ]] && exit 0
@@ -128,6 +128,7 @@ export SHOP_NETWORK_SUBNET=${COLLECTION_NETWORK_SUBNET:-172.30.61.0/24}
 export JWT_SIGNING_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export GRAFANA_PORT=0
+export ALERTMANAGER_PORT=0 ALERT_RECEIVER_PORT=0
 export GRAFANA_ADMIN_USER=admin GRAFANA_ADMIN_PASSWORD=R6-Grafana-Proof-123!
 export API_PORT=0 PROMETHEUS_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
 export MAILPIT_UI_PORT=0 MAILPIT_SMTP_PORT=0 EMAIL_PROVIDER=Mailpit EMAIL_FROM='Shop <orders@shop.local>'
@@ -148,6 +149,7 @@ services:
   api3: { image: $PROJECT-api }
   worker: { image: $PROJECT-worker }
   inventory: { image: $PROJECT-inventory }
+  alert-receiver: { image: $PROJECT-support }
 EOF
 ROOT_NATIVE=$(native_path "$ROOT")
 ENV_NATIVE=$(native_path "$WORK/empty.env")
@@ -162,6 +164,7 @@ passed 'prerequisites and pinned source'
 step 'Validate Prometheus and Compose configuration'
 docker run --rm --entrypoint /bin/promtool \
   --mount "type=bind,source=$(native_path "$ROOT/deploy/observability/prometheus.yml"),target=/etc/prometheus/prometheus.yml,readonly" \
+  --mount "type=bind,source=$(native_path "$ROOT/deploy/observability/rules"),target=/etc/prometheus/rules,readonly" \
   "$PROM_IMAGE" check config /etc/prometheus/prometheus.yml >"$RESULTS/promtool.txt" 2>&1 || fail 'promtool rejected the scrape configuration'
 dc config --quiet || fail 'Compose configuration is invalid'
 dc config --format json >"$WORK/effective.json"
@@ -187,6 +190,7 @@ for host in Api Worker; do
     >"$RESULTS/build-$host.txt" 2>&1 || fail "Shop.$host runtime image build failed"
 done
 dc build inventory >"$RESULTS/build-inventory.txt" 2>&1 || fail 'Warehouse image build failed'
+bash tests/proof/requirement-6/build-support-image.sh "$PROJECT-support" "$WORK/Support" "$RESULTS" || fail 'Observability receiver build failed'
 dc up -d --no-build --wait --wait-timeout 300 >"$RESULTS/startup.txt" 2>&1 || fail 'Compose startup failed; check startup.txt and subnet overlap'
 services_snapshot
 mapfile -t image_ids < <(jq -r '.[].image_id' "$RESULTS/services.json" | sort -u)
@@ -254,6 +258,9 @@ wait_for 90 'existing ready/unacked series for the empty named queue' queue_zero
 jq -n --slurpfile ready "$RESULTS/queue-ready.json" --slurpfile unacked "$RESULTS/queue-unacked.json" \
   '{ready:$ready[0],unacked:$unacked[0]}' >"$RESULTS/queue.json"
 passed 'named empty queue has two real zero-valued series'
+if [[ ${R6_DASHBOARD_PROOF:-false} == true ]]; then
+  source "$ROOT/tests/proof/requirement-6/dashboard-provisioning.sh"
+fi
 
 step 'Ingest business metrics without exposing exporters through Nginx'
 : >"$RESULTS/distribution.jsonl"

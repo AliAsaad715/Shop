@@ -26,6 +26,11 @@ Before a relay's publication transaction, a bounded SKIP LOCKED SQL statement fi
 their immutable row ID in N format and origin `legacy_outbox`. That statement commits BEFORE any publish, so
 the fallback is visible from another connection and cannot change if the publisher or its later transaction fails.
 The normal publication transaction retains its existing SKIP LOCKED behavior.
+Its claim also excludes NULL correlation metadata. A legacy writer can insert a row after the preparation
+statement commits; that row waits for the next preparation pass instead of being published before its metadata
+is durable. A PostgreSQL interceptor regression test reproduces this boundary precisely. Both successful and
+failed results now have individual stored-ID scopes, using OutboxPublished or OutboxPublishFailed respectively;
+the publisher retains its parallel batch-confirm behavior.
 
 An old wire delivery with missing/invalid correlation uses its nonzero message GUID in N format and origin
 `legacy_message`, stable across retries/restarts. A delivery without a usable message ID gets origin `generated`;

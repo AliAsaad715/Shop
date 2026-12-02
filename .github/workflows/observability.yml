@@ -51,6 +51,7 @@ jobs:
           bash -n tests/proof/requirement-6/baseline-checks.sh
           bash -n tests/proof/requirement-6/dashboard-checks.sh
           bash -n tests/proof/requirement-6/dashboard-scenarios.sh
+          bash -n tests/proof/requirement-6/dashboard-provisioning.sh
           bash -n tests/proof/requirement-5/compose-checks.sh
           bash -n tests/proof/requirement-5/scalability-checks.sh
       - name: Real targets, queue, recovery, durable history and provisioned Grafana queries
@@ -81,6 +82,7 @@ jobs:
       - name: Envelope and structured log contracts
         run: |
           dotnet test tests/Shop.Modules.Orders.UnitTests -m:1 -nr:false
+          dotnet test tests/Shop.Modules.Orders.IntegrationTests -m:1 -nr:false --filter FullyQualifiedName~OutboxCorrelationTests
           dotnet test tests/Shop.Api.IntegrationTests -m:1 -nr:false --filter FullyQualifiedName~JsonLoggingTests
       - name: Shell syntax
         run: |
@@ -96,6 +98,38 @@ jobs:
         with:
           name: requirement-6-outbox-correlation
           path: artifacts/requirement-6/r6-06/
+          retention-days: 14
+
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Syntax and rule boundaries
+        run: |
+          bash -n tests/proof/requirement-6/alerts-checks.sh
+          bash -n tests/proof/requirement-6/alert-scenarios.sh
+          bash -n tests/proof/requirement-6/alert-rule-checks.sh
+          bash -n tests/proof/requirement-6/build-support-image.sh
+          bash tests/proof/requirement-6/alert-rule-checks.sh
+      - name: Real queue capacity, replica loss, measured API failures and webhook recoveries
+        run: bash tests/proof/requirement-6/alerts-checks.sh
+      - name: Validate actual application JSON logs
+        run: python3 tests/proof/requirement-6/check-json-logs.py --inventory-success-only artifacts/requirement-6/r6-08
+      - name: Upload alerts, k6 and webhook evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: requirement-6-alerts
+          path: artifacts/requirement-6/r6-08/
           retention-days: 14
 
   grpc-correlation:

@@ -1,0 +1,27 @@
+groups:
+  - name: shop-api-alerts
+    interval: 15s
+    rules:
+      - alert: ApiHighErrorRate
+        expr: |
+          (sum(rate(shop_api_requests_total{job="shop-api",status_class="5xx"}[5m]))
+            / sum(rate(shop_api_requests_total{job="shop-api"}[5m])) > 0.05)
+          and (sum(increase(shop_api_requests_total{job="shop-api"}[5m])) >= 100)
+        for: 1m
+        labels:
+          severity: critical
+          service: shop-api
+        annotations:
+          summary: API server failures exceed five percent
+          threshold: More than 5% 5xx and at least 100 completed requests in 5m, held for 1m
+          first_check: Check API error logs and Inventory availability; compare actual HTTP statuses through Nginx
+      - alert: ApiReplicaDown
+        expr: up{job="shop-api"} == 0
+        for: 45s
+        labels:
+          severity: warning
+          service: shop-api
+        annotations:
+          summary: 'API replica {{ $labels.replica }} is unavailable'
+          threshold: up equals zero for 45s
+          first_check: 'Inspect {{ $labels.replica }} container state, logs and its private /metrics endpoint'

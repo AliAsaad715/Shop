@@ -1,0 +1,16 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  receiver: local-proof
+  group_by: [alertname, replica, queue, vhost]
+  group_wait: 5s
+  group_interval: 15s
+  repeat_interval: 4h
+
+receivers:
+  - name: local-proof
+    webhook_configs:
+      - url: http://alert-receiver:8080/alerts
+        send_resolved: true
+        max_alerts: 100

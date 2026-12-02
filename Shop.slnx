@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/deploy/observability/">
+    <Project Path="deploy/observability/test-support/Shop.Observability.TestSupport.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Shop.Api/Shop.Api.csproj" />
     <Project Path="src/Shop.Messaging/Shop.Messaging.csproj" />

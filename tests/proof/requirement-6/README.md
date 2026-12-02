@@ -1,5 +1,14 @@
 # Requirement 6 proof kit
 
+## R6-08: real alerting and notifications
+
+Run `bash tests/proof/requirement-6/alert-rule-checks.sh` for promtool/amtool validation and
+`bash tests/proof/requirement-6/alerts-checks.sh` for the isolated queue, replica and API-error firing/recovery
+proof. Then run the JSON checker with `--inventory-success-only artifacts/requirement-6/r6-08`.
+See [alert rules, defaults and verification](../../../docs/requirement-6/alerts.md) and the
+[R6-06/R6-07 review and execution plan](../../../docs/requirement-6/review-and-alerts-plan.md).
+The [verification report](../../../docs/requirement-6/review-and-alerts-results.md) records the completed local runs.
+
 ## R6-06 and R6-07
 
 ```bash

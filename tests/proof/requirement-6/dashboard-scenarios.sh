@@ -1,24 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by the collection runner, after real traffic, queue-zero and target-recovery checks.
-step 'R6-07 inspect file-provisioned Grafana dashboard and data source'
-GRAFANA=$(published_url grafana 3000)
-grafana() { http -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD" "$@"; }
-dashboard_ready() {
-  grafana "$GRAFANA/api/dashboards/uid/shop-r6-monitoring" >"$RESULTS/grafana-dashboard.json" || return 1
-  jq -e '.meta.provisioned == true and .dashboard.uid == "shop-r6-monitoring" and
-    (.dashboard.panels | length) == 4 and
-    ([.dashboard.panels[].fieldConfig.defaults.unit] == ["short","s","percent","short"]) and
-    all(.dashboard.panels[]; .datasource.uid == "shop-prometheus")' "$RESULTS/grafana-dashboard.json" >/dev/null
-}
-wait_for 60 'four panels provisioned on a fresh Grafana database' dashboard_ready
-grafana "$GRAFANA/api/datasources/uid/shop-prometheus" >"$RESULTS/grafana-datasource.json"
-jq -e '.type == "prometheus" and .url == "http://prometheus:9090" and .access == "proxy" and .isDefault == true' \
-  "$RESULTS/grafana-datasource.json" >/dev/null || fail 'Wrong provisioned data source'
-dc config --format json >"$WORK/grafana-config.json"
-jq -e '.services.grafana.ports[0].host_ip == "127.0.0.1" and
-  .services.grafana.environment.GF_AUTH_ANONYMOUS_ENABLED == "false" and
-  .services.grafana.environment.GF_USERS_ALLOW_SIGN_UP == "false"' "$WORK/grafana-config.json" >/dev/null || fail 'Grafana UI is not isolated'
-rm -f "$WORK/grafana-config.json"
+# Sourced after traffic. File provisioning and live zero-traffic semantics were checked before load.
 
 step 'R6-07 evaluate every checked-in panel through Grafana against real Prometheus'
 index=0

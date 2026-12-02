@@ -54,6 +54,9 @@ services:
   api3: { image: $PROJECT-api }
   worker: { image: $PROJECT-worker }
   inventory: { image: $PROJECT-inventory }
+  # R5 proofs exercise scaling, not R6's notification support image.
+  alertmanager: { profiles: [r6-observability] }
+  alert-receiver: { profiles: [r6-observability] }
 EOF
 
 step 'Validate the isolated Compose configuration'
