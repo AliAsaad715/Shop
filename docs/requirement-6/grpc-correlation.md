@@ -79,7 +79,7 @@ scratch folder; credential-bearing scratch files are removed by cleanup.
   overlapping scopes. Full API integration suite: **166 passed**. TRX files are in the R6-05 `tests/` folder.
 - Inventory `go test ./...`, `go test -race -count=1 ./...` and `go vet ./...`: passed, including real PostgreSQL
   integration cases. Shell syntax, Python syntax and Git whitespace checks passed.
-- Final isolated run: **20261202T110547Z-326-17268**, from **11:05:47Z to 11:07:37Z**.
+- Implementation verification run: **20261202T110547Z-326-17268**, from **11:05:47Z to 11:07:37Z**.
   Inventory revision: `ab61d858c460e5d512396d7169082b84aaa40f85`.
   Shop's candidate worktree was tested with `R6_ALLOW_WORKTREE_SOURCE=true`; the Inventory worktree was clean.
 - All baseline runtime assertions passed, including delivery through the outbox, worker and Mailpit.
@@ -95,6 +95,22 @@ scratch folder; credential-bearing scratch files are removed by cleanup.
 
 Local evidence: `artifacts/requirement-6/r6-05/20261202T110547Z-326-17268/`.
 The CI job is configured; these results describe the local run.
+
+## CI queue-readiness follow-up: 2026-12-02
+
+CI run `46870454687` reached the queue check with three entries in `consumers.json`, while the sampled
+queue response still reported `consumers: 0`. Its declaration arguments were all correct. The initial
+queue/DLQ readiness poll now also requires the queue's own consumer statistic to reach three within the
+existing 60-second deadline. Missing or persistently incorrect values fail; declaration checks, measured
+empty counters, manual ACK and prefetch-one checks remain required. Declaration failures now name the
+type/durability/dead-letter check and its evidence file separately from readiness timeouts.
+
+Nine local regression checks replayed the actual failed CI snapshot, delayed convergence, persistent/missing
+counts, nonempty queues, unacknowledged DLQ deliveries and a real declaration mismatch. All passed.
+The full isolated proof `20261202T113226Z-768-10672` passed from **11:32:26Z to 11:34:01Z**, including HTTP
+201/409/504 and all **474** retained application JSON lines. The measured initial consumer count was three,
+cleanup succeeded and existing `shop` container IDs/states were unchanged. This run enforced the normal
+clean, pinned warehouse prerequisite; application and Inventory code were unchanged by the fix.
 
 ## Repository coordination
 

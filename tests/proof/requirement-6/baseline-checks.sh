@@ -298,6 +298,11 @@ queue_empty() {
   local target=$1
   queue_snapshot "$EMAIL_QUEUE" >"$RESULTS/queue-$target.json" || return 1
   queue_snapshot "$DLQ" >"$RESULTS/dlq-$target.json" || return 1
+  # Queue statistics can lag the /consumers endpoint. Require the initial queue sample
+  # itself to report all three consumers inside the bounded readiness poll.
+  if [[ $target == before ]]; then
+    jq -e '.consumers == 3' "$RESULTS/queue-$target.json" >/dev/null || return 1
+  fi
   jq -e '.messages_ready == 0 and .messages_unacknowledged == 0' "$RESULTS/queue-$target.json" >/dev/null &&
     jq -e '.messages_ready == 0 and .messages_unacknowledged == 0' "$RESULTS/dlq-$target.json" >/dev/null
 }
@@ -308,11 +313,11 @@ consumers_ready() {
   jq -e 'length == 3 and all(.[]; .prefetch_count == 1 and .ack_required == true)' "$RESULTS/consumers.json" >/dev/null
 }
 wait_for 60 'three email consumers with manual ACK and prefetch one' consumers_ready
-wait_for 60 'empty baseline queue and DLQ with measured counters' queue_empty before
-jq -e '.type == "quorum" and .durable == true and .consumers == 3 and .arguments."x-delivery-limit" == 4 and
+wait_for 60 'three queue consumers and empty email queue/DLQ (last samples: queue-before.json, dlq-before.json)' queue_empty before
+jq -e '.type == "quorum" and .durable == true and .arguments."x-delivery-limit" == 4 and
   .arguments."x-overflow" == "reject-publish" and .arguments."x-dead-letter-strategy" == "at-least-once" and
   .arguments."x-dead-letter-exchange" == "shop.dlx" and .arguments."x-dead-letter-routing-key" == "email.order-confirmation"' \
-  "$RESULTS/queue-before.json" >/dev/null || fail 'Live email queue arguments differ from the expected R5 topology'
+  "$RESULTS/queue-before.json" >/dev/null || fail 'Email queue type, durability or dead-letter arguments differ from the expected R5 topology; see queue-before.json'
 jq '{messages:([.arguments."x-max-length",.effective_policy_definition."max-length"] | map(select(. != null)) |
     if length == 0 then null else min end),
   bytes:([.arguments."x-max-length-bytes",.effective_policy_definition."max-length-bytes"] | map(select(. != null)) |
