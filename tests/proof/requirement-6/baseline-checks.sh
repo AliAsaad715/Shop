@@ -5,9 +5,12 @@ set -Eeuo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 ROOT=$PWD
+CORRELATION_PROOF=${R6_GRPC_CORRELATION_PROOF:-false}
+PROOF_ID=r6-01
+[[ $CORRELATION_PROOF != true ]] || PROOF_ID=r6-05
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-PROJECT="shop-r6-01-${RUN_ID,,}"
-RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/r6-01"}
+PROJECT="shop-$PROOF_ID-${RUN_ID,,}"
+RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/$PROOF_ID"}
 mkdir -p "$RESULTS_ROOT/$RUN_ID"
 RESULTS=$(cd "$RESULTS_ROOT/$RUN_ID" && pwd -P)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/$PROJECT.XXXXXX")
@@ -82,6 +85,10 @@ finish() {
   if [[ $OWNED == true ]]; then
     # Capture the failed state BEFORE deleting only this run's project and images.
     dc logs --no-color --timestamps 2>&1 | redact >"$RESULTS/compose.log"
+    # Compose only retains the current container's output after the controlled warehouse recreate.
+    if [[ -f $RESULTS/inventory-before-delay.log ]]; then
+      cat "$RESULTS/inventory-before-delay.log" >>"$RESULTS/compose.log"
+    fi
     services_snapshot
     dc down --volumes --remove-orphans >"$RESULTS/cleanup.txt" 2>&1
     if [[ $? == 0 ]]; then CLEANED=true; else STATUS=failed; REASON='Compose cleanup failed; see cleanup.txt'; fi
@@ -105,9 +112,10 @@ finish() {
       --argjson provenance "$(json_or_null provenance.json)" --argjson services "$(json_or_null services.json)" \
       --argjson replicas "$(json_or_null replicas.json)" --argjson traffic "$(json_or_null distribution.json)" \
       --argjson rabbitmq "$(json_or_null rabbitmq.json)" --argjson order "$(json_or_null order.json)" \
+      --argjson correlation "$(json_or_null correlation.json)" \
       '{run_id:$run_id,project:$project,status:$status,stage:$stage,reason:$reason,
         started_at:$started,finished_at:$finished,cleanup_completed:$cleaned,checks:$checks,
-        provenance:$provenance,services:$services,replicas:$replicas,traffic:$traffic,rabbitmq:$rabbitmq,order:$order}' \
+        provenance:$provenance,services:$services,replicas:$replicas,traffic:$traffic,rabbitmq:$rabbitmq,order:$order,correlation:$correlation}' \
       >"$RESULTS/baseline.json" || {
         STATUS=failed REASON='Could not assemble baseline.json; inspect the individual evidence files'
         printf '{"status":"failed","reason":"Report assembly failed; see individual evidence files"}\n' >"$RESULTS/baseline.json"
@@ -116,7 +124,7 @@ finish() {
     printf '{"status":"failed","reason":"jq is required; see summary.txt"}\n' >"$RESULTS/baseline.json"
   fi
   {
-    printf 'R6-01 baseline: %s\nRun: %s\nProject: %s\nStarted (UTC): %s\n' "$STATUS" "$RUN_ID" "$PROJECT" "$STARTED"
+    printf '%s baseline: %s\nRun: %s\nProject: %s\nStarted (UTC): %s\n' "${PROOF_ID^^}" "$STATUS" "$RUN_ID" "$PROJECT" "$STARTED"
     printf 'Stage: %s\nResult: %s\nProject cleanup completed: %s\n' "$STAGE" "$REASON" "$CLEANED"
     if [[ $STATUS == passed ]]; then
       printf 'API replicas: api1, api2, api3; workers: 3; vhost: %s\n' "$VHOST"
@@ -127,9 +135,10 @@ finish() {
   } >"$RESULTS/summary.txt"
   # Only credential-bearing scratch files belong here; remove named files, never a recursive computed path.
   rm -f "$WORK/empty.env" "$WORK/override.yaml" "$WORK/effective.json" "$WORK/order.headers" "$WORK/order.json" \
-    "$WORK/login.json" "$WORK/mail.json" "$WORK/mail-search.json"
+    "$WORK/login.json" "$WORK/mail.json" "$WORK/mail-search.json" "$WORK/grpc.headers" "$WORK/grpc-response.json"
   rmdir "$WORK" 2>/dev/null
   printf '\n%s: %s\nArtifacts: %s\n' "${STATUS^^}" "$REASON" "$RESULTS"
+  [[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || printf 'Scratch publish folder: %s\n' "$WORK"
   [[ $STATUS == passed ]] && exit 0
   exit 1
 }
@@ -138,13 +147,18 @@ trap 'REASON="Command failed during $STAGE at line $LINENO"; exit 1' ERR
 trap 'REASON="Run interrupted during $STAGE"; exit 1' INT TERM
 
 for tool in docker git jq curl; do type -P "$tool" >/dev/null || fail "$tool is required"; done
+[[ ${BASELINE_USE_HOST_PUBLISH:-false} != true ]] || type -P dotnet >/dev/null || fail 'dotnet is required for host publish'
 docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable; start Docker Desktop (Linux containers) and rerun'
 docker compose version >/dev/null || fail 'Docker Compose v2 or later is required'
 [[ -f warehouse/Dockerfile ]] || fail 'Initialize the warehouse with git submodule update --init warehouse'
 WAREHOUSE_COMMIT=$(git -C warehouse rev-parse HEAD)
 EXPECTED_WAREHOUSE=$(git ls-tree HEAD warehouse | awk '{print $3}')
-[[ $WAREHOUSE_COMMIT == "$EXPECTED_WAREHOUSE" ]] || fail 'warehouse does not match the submodule commit pinned by Shop'
-[[ -z $(git -C warehouse status --porcelain) ]] || fail 'warehouse has local changes; use a clean pinned submodule'
+if [[ $CORRELATION_PROOF == true && ${R6_ALLOW_WORKTREE_SOURCE:-false} == true ]]; then
+  printf 'Development proof: building the recorded warehouse worktree, including uncommitted changes.\n'
+else
+  [[ $WAREHOUSE_COMMIT == "$EXPECTED_WAREHOUSE" ]] || fail 'warehouse does not match the submodule commit pinned by Shop'
+  [[ -z $(git -C warehouse status --porcelain) ]] || fail 'warehouse has local changes; use a clean pinned submodule'
+fi
 shop_snapshot >"$RESULTS/shop-before.json"
 
 # Every substituted setting is owned by this run, including settings inherited from the invoking shell.
@@ -181,11 +195,13 @@ COMPOSE_NATIVE=$(native_path "$ROOT/compose.yaml")
 OVERRIDE_NATIVE=$(native_path "$WORK/override.yaml")
 jq -n --arg commit "$(git rev-parse HEAD)" --arg warehouse "$WAREHOUSE_COMMIT" \
   --arg dirty "$(git status --porcelain)" --arg engine "$(docker version --format '{{.Server.Version}}')" \
+  --arg warehouse_dirty "$(git -C warehouse status --porcelain)" --arg host_publish "${BASELINE_USE_HOST_PUBLISH:-false}" \
   --arg compose "$(docker compose version --short)" \
-  '{shop_commit:$commit,warehouse_commit:$warehouse,worktree_status:$dirty,docker_engine:$engine,compose:$compose,
+  '{shop_commit:$commit,warehouse_commit:$warehouse,worktree_status:$dirty,warehouse_worktree_status:$warehouse_dirty,
+    host_publish:($host_publish == "true"),docker_engine:$engine,compose:$compose,
     configuration:{environment:"Production",email_provider:"Mailpit",read_routing:false,demo_seed:true}}' \
   >"$RESULTS/provenance.json"
-passed 'prerequisites and pinned warehouse'
+passed 'prerequisites and warehouse source provenance recorded'
 
 step 'Build and start the isolated R5 stack'
 dc config --quiet || fail 'Invalid isolated Compose configuration'
@@ -194,7 +210,21 @@ dc config --format json >"$WORK/effective.json"
 jq '{name,services:(.services | with_entries(.value |= {image,ports,depends_on})),networks}' \
   "$WORK/effective.json" >"$RESULTS/compose-shape.json"
 OWNED=true
-dc build api1 worker inventory >"$RESULTS/build.log" 2>&1 || fail 'Image build failed; see build.log'
+if [[ ${BASELINE_USE_HOST_PUBLISH:-false} == true ]]; then
+  # Same runtime stages as the Dockerfiles; only compilation uses the host SDK/package cache.
+  for host in Api Worker; do
+    (umask 022; dotnet publish "src/Shop.$host/Shop.$host.csproj" -c Release -o "$(native_path "$WORK/$host")" -p:UseAppHost=false -nologo -v q) \
+      >"$RESULTS/publish-$host.txt" 2>&1 || fail "Shop.$host publish failed; see publish-$host.txt"
+    tr -d '\r' <"src/Shop.$host/Dockerfile" | awk '/^FROM .* AS runtime$/ {copy=1} copy' |
+      sed 's|^COPY --from=build /app/publish \.$|COPY . .|' >"$RESULTS/$host.runtime.Dockerfile"
+    [[ -s $RESULTS/$host.runtime.Dockerfile ]] || fail "No runtime stage found for Shop.$host"
+    docker build -q -t "$PROJECT-${host,,}" -f "$(native_path "$RESULTS/$host.runtime.Dockerfile")" "$(native_path "$WORK/$host")" \
+      >"$RESULTS/build-$host.txt" 2>&1 || fail "Shop.$host runtime build failed"
+  done
+  dc build inventory >"$RESULTS/build.log" 2>&1 || fail 'Warehouse image build failed; see build.log'
+else
+  dc build api1 worker inventory >"$RESULTS/build.log" 2>&1 || fail 'Image build failed; see build.log'
+fi
 dc up -d --no-build --wait --wait-timeout 300 api1 api2 api3 worker nginx \
   >"$RESULTS/startup.txt" 2>&1 || fail 'Stack startup failed; see startup.txt (check subnet overlap if the network failed)'
 services_snapshot
@@ -313,12 +343,16 @@ http -o /dev/null -H 'Content-Type: application/json' -d "$credentials" "$API/ap
 TOKEN=$(http -H 'Content-Type: application/json' -d "$credentials" "$API/api/v1/auth/login" | jq -er '.accessToken | select(type == "string" and length > 0)')
 unset credentials
 ORDER_STARTED=$(date -u +%FT%TZ)
+ORDER_CORRELATION=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 status=$(http -D "$WORK/order.headers" -o "$WORK/order.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d "{\"lines\":[{\"productId\":\"$PRODUCT\",\"quantity\":1}]}" "$API/api/v1/orders")
+  -H "X-Correlation-ID: $ORDER_CORRELATION" -H 'Content-Type: application/json' \
+  -d "{\"lines\":[{\"productId\":\"$PRODUCT\",\"quantity\":1}]}" "$API/api/v1/orders")
 [[ $status == 201 ]] || fail "Order creation returned HTTP $status instead of 201"
 ORDER=$(jq -er .id "$WORK/order.json")
 [[ $ORDER =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || fail 'Order response has no valid ID'
 ORDER_REPLICA=$(tr -d '\r' <"$WORK/order.headers" | awk 'tolower($1) == "x-instance:" {print $2}')
+ORDER_CORRELATION_RESPONSE=$(tr -d '\r' <"$WORK/order.headers" | awk 'tolower($1) == "x-correlation-id:" {print $2}')
+[[ $ORDER_CORRELATION_RESPONSE == "$ORDER_CORRELATION" ]] || fail 'Order response lost the caller correlation ID'
 [[ $ORDER_REPLICA =~ ^api[123]$ ]] || fail 'Order response has no known X-Instance'
 sql_inventory -v "order=$ORDER" -v "product=$PRODUCT" <<'SQL' >"$RESULTS/reservation.json"
 SELECT json_build_object('order_id',r.order_id,'status',r.status,'updated_at',r.updated_at,
@@ -376,13 +410,16 @@ wait_for 60 'email queue drained and DLQ still empty' queue_empty after
 jq --slurpfile after "$RESULTS/queue-after.json" --slurpfile dead "$RESULTS/dlq-after.json" \
   '. + {queue_after:$after[0],dlq_after:$dead[0]}' "$RESULTS/rabbitmq.json" >"$RESULTS/rabbitmq-final.json"
 mv "$RESULTS/rabbitmq-final.json" "$RESULTS/rabbitmq.json"
-jq -n --arg order "$ORDER" --arg replica "$ORDER_REPLICA" --arg created "$ORDER_STARTED" \
+jq -n --arg order "$ORDER" --arg replica "$ORDER_REPLICA" --arg created "$ORDER_STARTED" --arg correlation "$ORDER_CORRELATION" \
   --arg message "$MESSAGE" --argjson before "$STOCK_BEFORE" --slurpfile reservation "$RESULTS/reservation.json" \
   --slurpfile outbox "$RESULTS/outbox.json" --slurpfile mail "$RESULTS/mailpit.json" \
   --slurpfile worker "$RESULTS/worker-delivery.json" --slurpfile grpc "$RESULTS/inventory-reserve.jsonl" \
-  '{order_id:$order,http_status:201,api_replica:$replica,request_started_at:$created,message_id:$message,
+  '{order_id:$order,correlation_id:$correlation,http_status:201,api_replica:$replica,request_started_at:$created,message_id:$message,
     stock_before:$before,reservation:$reservation[0],outbox:$outbox[0],warehouse_events:$grpc,
     mailpit:$mail[0],worker_delivery:$worker[0]}' >"$RESULTS/order.json"
 passed 'one HTTP order reserved stock, published its outbox event and reached the email worker and Mailpit'
 passed 'email queue and DLQ empty after delivery'
-STATUS=passed REASON='All R6-01 baseline checks passed' STAGE=complete
+if [[ $CORRELATION_PROOF == true ]]; then
+  source "$ROOT/tests/proof/requirement-6/grpc-correlation-scenarios.sh"
+fi
+STATUS=passed REASON="All ${PROOF_ID^^} baseline checks passed" STAGE=complete

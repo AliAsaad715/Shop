@@ -43,8 +43,9 @@ internal sealed class FakeWarehouse : InventoryService.InventoryServiceBase
     public IReadOnlyList<WarehouseCall> CallsTo(string method) => [.. Calls.Where(call => call.Method == method)];
 
     private void Record(string method, IMessage request, ServerCallContext context) =>
-        Calls.Enqueue(new WarehouseCall(method, request, context.Deadline - DateTime.UtcNow));
+        Calls.Enqueue(new WarehouseCall(method, request, context.Deadline - DateTime.UtcNow,
+            context.RequestHeaders.Where(entry => entry.Key == "x-correlation-id").Select(entry => entry.Value).ToArray()));
 }
 
 /// <summary>One call as the warehouse saw it, with how long the caller's deadline still allowed.</summary>
-internal sealed record WarehouseCall(string Method, IMessage Request, TimeSpan TimeLeft);
+internal sealed record WarehouseCall(string Method, IMessage Request, TimeSpan TimeLeft, IReadOnlyList<string> CorrelationIds);

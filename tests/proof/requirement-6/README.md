@@ -1,5 +1,17 @@
 # Requirement 6 proof kit
 
+## R6-05: HTTP to Go correlation
+
+Run `bash tests/proof/requirement-6/grpc-correlation-checks.sh`, then
+`python3 tests/proof/requirement-6/check-json-logs.py --include-inventory artifacts/requirement-6/r6-05`.
+From PowerShell use `& 'C:\Program Files\Git\bin\bash.exe' tests/proof/requirement-6/grpc-correlation-checks.sh`.
+
+Requires the repository's .NET SDK, Docker, initialized submodules, Bash, curl and jq. The runner reuses every
+R6-01 baseline assertion and adds real Go reservation success, business refusal and deadline correlation checks.
+Results are retained under `artifacts/requirement-6/r6-05/`; the regular stack is preserved. See the
+[correlation contract and verification](../../../docs/requirement-6/grpc-correlation.md) for field rules, tests,
+development source handling and coordinated Inventory/Shop delivery.
+
 ## R6-01: baseline the running R5 stack
 
 Run from Linux, WSL with Docker integration, or Git Bash on Windows. Required: Docker Engine in Linux-container

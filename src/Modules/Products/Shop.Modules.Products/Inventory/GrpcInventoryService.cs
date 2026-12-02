@@ -3,6 +3,7 @@ using Inventory.V1;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Shop.Modules.Products.Contracts;
+using Shop.SharedKernel.Diagnostics;
 
 namespace Shop.Modules.Products.Inventory;
 
@@ -13,6 +14,7 @@ namespace Shop.Modules.Products.Inventory;
 internal sealed class GrpcInventoryService(
     InventoryService.InventoryServiceClient client,
     IOptions<InventoryOptions> options,
+    CorrelationContext correlation,
     ILogger<GrpcInventoryService> logger) : IInventoryService
 {
     private readonly InventoryOptions _options = options.Value;
@@ -63,9 +65,14 @@ internal sealed class GrpcInventoryService(
     {
         // The deadline bounds the whole call, retries included, and travels to the warehouse
         var deadline = DateTime.UtcNow.Add(timeout);
+        // Snapshot the request's ID once. The channel reuses these call options for every retry;
+        // neither the channel nor a shared client stores mutable per-request metadata.
+        var headers = correlation.Id is { } correlationId
+            ? new Metadata { { "x-correlation-id", correlationId } }
+            : null;
         try
         {
-            return await call(new CallOptions(deadline: deadline, cancellationToken: ct));
+            return await call(new CallOptions(headers: headers, deadline: deadline, cancellationToken: ct));
         }
         catch (RpcException error) when (error.StatusCode == StatusCode.Cancelled && ct.IsCancellationRequested)
         {
