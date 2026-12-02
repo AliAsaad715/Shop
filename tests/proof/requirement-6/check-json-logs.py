@@ -17,11 +17,12 @@ INVENTORY_ALLOWED = CORE | set("method code error_code order_id product_id durat
 PREFIX = re.compile(r"^(api[123]|worker|migrator|inventory)-\d+\s*\|\s*\S+Z\s+(.*)$")
 
 
-def check(run: pathlib.Path, include_inventory: bool = False, inventory_success_only: bool = False) -> dict:
+def check(run: pathlib.Path, include_inventory: bool = False, inventory_success_only: bool = False,
+          log_path: pathlib.Path | None = None) -> dict:
     services = collections.Counter()
     names = collections.Counter()
     completed = []
-    for number, line in enumerate((run / "compose.log").read_text(encoding="utf-8-sig").splitlines(), 1):
+    for number, line in enumerate((log_path or run / "compose.log").read_text(encoding="utf-8-sig").splitlines(), 1):
         match = PREFIX.match(line)
         if not match or not match[2].strip():
             continue

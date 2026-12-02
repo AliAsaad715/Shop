@@ -6,6 +6,7 @@ on:
       - compose.yaml
       - .env.example
       - deploy/observability/**
+      - deploy/nginx/**
       - src/Shop.Api/Monitoring/**
       - src/Shop.Api/Program.cs
       - src/Shop.Api/Shop.Api.csproj
@@ -49,6 +50,7 @@ jobs:
         run: |
           bash -n tests/proof/requirement-6/collection-checks.sh
           bash -n tests/proof/requirement-6/baseline-checks.sh
+          bash -n tests/proof/requirement-5/nginx-checks.sh
           bash -n tests/proof/requirement-6/dashboard-checks.sh
           bash -n tests/proof/requirement-6/dashboard-scenarios.sh
           bash -n tests/proof/requirement-6/dashboard-provisioning.sh
@@ -173,4 +175,35 @@ jobs:
         with:
           name: requirement-6-grpc-correlation
           path: artifacts/requirement-6/r6-05/
+          retention-days: 14
+
+  log-privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Scanner negative controls and shell syntax
+        run: |
+          python3 -m unittest discover -s tests/proof/requirement-6 -p 'test_log_privacy.py' -v
+          bash -n tests/proof/requirement-6/log-privacy-checks.sh
+          bash -n tests/proof/requirement-6/log-privacy-scenarios.sh
+          bash -n tests/proof/requirement-6/baseline-checks.sh
+      - name: Actual framework logs and secret-bearing exception on three API hosts
+        run: dotnet test tests/Shop.Api.IntegrationTests -m:1 -nr:false --filter 'FullyQualifiedName~StructuredLoggingApiTests|FullyQualifiedName~JsonLoggingTests|FullyQualifiedName~MetricsIngressTests'
+      - name: Raw application and proxy log privacy on success and failures
+        run: bash tests/proof/requirement-6/log-privacy-checks.sh
+      - name: Upload scan counts and HTTP cases including failed runs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: requirement-6-log-privacy
+          path: artifacts/requirement-6/r6-09/
           retention-days: 14
