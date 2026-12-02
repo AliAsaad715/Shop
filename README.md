@@ -1526,11 +1526,16 @@ p95 seconds, 5xx percent and ready/unacked email depth. No traffic shows N/A. No
 See [dashboard startup and verification](docs/requirement-6/grafana-dashboard.md) and
 [R6-08 alert rules and notifications](docs/requirement-6/alerts.md).
 
+The [R6-10 acceptance runner](docs/requirement-6/acceptance.md) builds once and packages mixed k6 traffic,
+automatic Grafana screenshots, firing/recovery notifications, a complete order timeline and raw log privacy
+into a timestamped offline report and ZIP archive.
+
 ```bash
 bash tests/proof/requirement-6/outbox-correlation-checks.sh
 bash tests/proof/requirement-6/dashboard-checks.sh
 bash tests/proof/requirement-6/alert-rule-checks.sh
 bash tests/proof/requirement-6/alerts-checks.sh
+bash tests/proof/requirement-6/acceptance-checks.sh
 ```
 
 ```sh

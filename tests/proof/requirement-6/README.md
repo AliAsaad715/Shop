@@ -1,5 +1,14 @@
 # Requirement 6 proof kit
 
+## R6-10: complete automatic acceptance package
+
+Run `bash tests/proof/requirement-6/acceptance-checks.sh`. It builds once and runs sequential isolated projects
+for seven-minute mixed traffic, real Grafana screenshots, replica/queue/error alert firing and recovery,
+a real Go-to-email order timeline and R6-09 raw log privacy. It produces an offline HTML/JSON/ZIP package.
+See [acceptance setup, checks and evidence](../../../docs/requirement-6/acceptance.md).
+The [verification results](../../../docs/requirement-6/acceptance-results.md) record the completed run and measured counts.
+The CI artifact is `requirement-6-acceptance`.
+
 ## R6-08: real alerting and notifications
 
 Run `bash tests/proof/requirement-6/alert-rule-checks.sh` for promtool/amtool validation and
