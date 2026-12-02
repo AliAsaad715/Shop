@@ -49,7 +49,10 @@ def check(log: pathlib.Path, secrets: dict, cases: list) -> dict:
     required = {"api1", "api2", "api3", "worker", "migrator", "inventory", "rabbitmq", "nginx"}
     if not required <= services.keys():
         raise ValueError("Missing application, broker or proxy log sources")
-    if len(cases) != len(CASES) or {case["name"]: case["status"] for case in cases} != CASES:
+    if len(cases) != len(CASES) or {case["name"] for case in cases} != CASES.keys() or any(
+        case["status"] != CASES[case["name"]] and not (case["name"] == "proxy_failure" and case["status"] == 504)
+        for case in cases
+    ):
         raise ValueError("Missing/incorrect HTTP privacy cases")
     if len({case["correlation_id"] for case in cases}) != len(CASES):
         raise ValueError("Privacy cases reused a correlation ID")
@@ -65,7 +68,7 @@ def check(log: pathlib.Path, secrets: dict, cases: list) -> dict:
             if completed[0].get("route") != case["route"]:
                 raise ValueError("Unexpected HTTP route for " + case["name"])
         pattern = re.compile(r'"' + re.escape(case["method"] + " " + case["route"]) + r' HTTP/[^" ]+" ' + str(case["status"]) + r' upstream=')
-        if not any(pattern.search(line) for line in proxy):
+        if not any(pattern.search(line) and line.endswith("correlation=" + case["correlation_id"]) for line in proxy):
             raise ValueError("Missing query-free proxy completion for " + case["name"])
         if case["name"] == "exception_failure" and not any(
             event["event"] == "RequestFailed" and event["correlation_id"] == case["correlation_id"]

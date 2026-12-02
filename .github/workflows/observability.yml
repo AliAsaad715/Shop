@@ -50,6 +50,7 @@ jobs:
         run: |
           bash -n tests/proof/requirement-6/collection-checks.sh
           bash -n tests/proof/requirement-6/baseline-checks.sh
+          bash -n tests/proof/requirement-5/nginx-checks.sh
           bash -n tests/proof/requirement-6/dashboard-checks.sh
           bash -n tests/proof/requirement-6/dashboard-scenarios.sh
           bash -n tests/proof/requirement-6/dashboard-provisioning.sh
@@ -196,7 +197,7 @@ jobs:
           bash -n tests/proof/requirement-6/log-privacy-scenarios.sh
           bash -n tests/proof/requirement-6/baseline-checks.sh
       - name: Actual framework logs and secret-bearing exception on three API hosts
-        run: dotnet test tests/Shop.Api.IntegrationTests -m:1 -nr:false --filter 'FullyQualifiedName~StructuredLoggingApiTests|FullyQualifiedName~JsonLoggingTests'
+        run: dotnet test tests/Shop.Api.IntegrationTests -m:1 -nr:false --filter 'FullyQualifiedName~StructuredLoggingApiTests|FullyQualifiedName~JsonLoggingTests|FullyQualifiedName~MetricsIngressTests'
       - name: Raw application and proxy log privacy on success and failures
         run: bash tests/proof/requirement-6/log-privacy-checks.sh
       - name: Upload scan counts and HTTP cases including failed runs

@@ -10,10 +10,10 @@ actual issued JWTs and an exception containing a fake connection string and the 
   exception text, bodies, raw queries, headers, cookies, credentials and email content.
   The test requires useful completion events, safe exception types/error codes and correlation IDs.
 - Nginx uses `$request_method $uri $server_protocol`. It no longer stores the request line or
-  any query parameter; this also handles unknown/repeated `access_token` parameters.
+  any query parameter; this also handles unknown/repeated `access_token` parameters. Arbitrary correlation headers are rejected at the log boundary.
 - Nginx request error messages cannot use a custom safe format and may contain the original
   request/query/headers. The server sends these to `/dev/null`; status, upstream addresses,
-  upstream status and timing remain in access logs. Main-context startup/configuration errors
+  upstream status, timing and a validated 32-hex request correlation ID remain in access logs. Main-context startup/configuration errors
   remain on stderr. This deliberately trades detailed per-request Nginx error text for privacy.
 - Go, worker, migrator, framework and RabbitMQ output is included in the raw scan. Every .NET/Go
   application line must also pass the existing JSON/field/correlation validation.
@@ -42,7 +42,7 @@ ports, separate databases/vhost and Mailpit. It first completes the real HTTP â†
 | `authentication_failure` | 401 | Order with fake bearer token |
 | `exception_failure` | 500 | Order insert rejected by a temporary database trigger |
 | `recovered_success` | 201 | Order after removing the trigger |
-| `proxy_failure` | 502 | All three owned API containers stopped, then restarted |
+| `proxy_failure` | 502/504 | All three owned API containers stopped, then restarted |
 
 All six requests include fake password/token/cookie query values, a cookie, a secret header and
 distinct valid correlation IDs. Authenticated orders use an actual test JWT. The scanner checks
@@ -58,16 +58,20 @@ Local runs write `artifacts/requirement-6/r6-09/<run>/`:
 - `privacy.json`: zero matches per probe, total scanned lines/bytes, source counts, case names,
   timestamps/correlations/statuses and application JSON validation.
 - `privacy-cases.json`: actual HTTP cases, with one matching application completion per API case and a
-  query-free Nginx access entry required for each case (the proxy failure never reaches an API).
+  query-free Nginx access entry with the same validated correlation ID required for each case (the proxy failure never reaches an API).
 - `baseline.json`, provenance, order/worker/queue evidence and `summary.txt`: same isolated build
   and deployment, including cleanup and unchanged existing `shop` containers.
 - `compose.log`: retained only after the raw scan passes; ordinary baseline credential redaction
   occurs **after** the privacy decision. A failing raw log or probe manifest is never uploaded.
 
 Missing sources/cases/events, malformed JSON and a single literal/URL-encoded/JSON-escaped probe
-all fail the gate. Thirteen scanner tests include injected-leak negative controls across app,
+all fail the gate. Fourteen scanner tests include injected-leak negative controls across app,
 proxy, worker, broker, arbitrary stderr and database lines. Probes and matching lines are never
 printed in failure reports. The private raw snapshot and manifest are deleted during cleanup.
 
 The evidence proves these exercised paths, rather than claiming that a finite canary test can
 detect every possible secret. Keep credentials out of URL paths and static log category names.
+
+The older R5 Nginx/browser demo now carries fixed probe enums in valid correlation IDs instead
+of relying on query strings appearing in production logs. Its local log reader decodes only those
+fixed IDs; it never restores raw request data.

@@ -33,7 +33,21 @@ public sealed class MetricsIngressTests
         using var post = await client.PostAsync("/metrics", null, timeout.Token);
         Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
         // With no APIs on this network an ordinary proxied request fails differently. A catch-all 404 cannot pass.
-        using var ordinary = await client.GetAsync("/api/v1/products", timeout.Token);
+        var marker = "R609-Nginx-Secret-" + Guid.NewGuid().ToString("N");
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/v1/products?password={marker}&token={marker}&access_token={marker}&access_token={marker}");
+        request.Headers.Add("Authorization", "Bearer " + marker);
+        request.Headers.Add("Cookie", "session=" + marker);
+        request.Headers.Add("X-Correlation-ID", marker); // Invalid IDs must never be copied into access logs.
+        using var ordinary = await client.SendAsync(request, timeout.Token);
         Assert.Equal(HttpStatusCode.BadGateway, ordinary.StatusCode);
+        var logs = await nginx.GetLogsAsync(ct: timeout.Token);
+        while (!logs.Stdout.Contains("GET /api/v1/products HTTP/1.1", StringComparison.Ordinal))
+        {
+            await Task.Delay(100, timeout.Token);
+            logs = await nginx.GetLogsAsync(ct: timeout.Token);
+        }
+        Assert.DoesNotContain(marker, logs.Stdout + logs.Stderr);
+        Assert.Contains("correlation=-", logs.Stdout);
     }
 }

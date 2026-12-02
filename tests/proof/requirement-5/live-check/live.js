@@ -2,8 +2,13 @@
 // that opened it, so each result is a request to /health that nginx-checks.sh finds in Nginx's access log
 import { connectLive, signIn } from "../js/session.js";
 
+// Only fixed enums/sequence numbers become loggable IDs; no error messages or credentials.
+const probeId = (batch, i, result = "") =>
+  ({ connect: 7, state: 8, reload: 9 }[batch]).toString(16).padStart(8, "0") +
+  i.toString(16).padStart(16, "0") +
+  ({ live: 1, reconnecting: 2, offline: 3 }[result] ?? 4).toString(16).padStart(8, "0");
 const report = (batch, i, result) =>
-  fetch(`/health?batch=${batch}&i=${i}&result=${encodeURIComponent(result)}`).catch(() => {});
+  fetch("/health", { headers: { "X-Correlation-ID": probeId(batch, i, result) } }).catch(() => {});
 
 const credentials = new URLSearchParams(location.hash.slice(1));
 const token = await signIn(credentials.get("email"), credentials.get("password"));
@@ -16,8 +21,8 @@ for (let i = 1; i <= 10; i++) {
     });
     await report("connect", i, "live");
     await connection.stop();
-  } catch (error) {
-    await report("connect", i, `failed: ${error.message}`);
+  } catch {
+    await report("connect", i, "failed");
   }
 }
 
@@ -29,5 +34,5 @@ await connectLive({
   token,
   handlers: {},
   onState: state => report("state", ++change, state),
-  onReconnected: () => fetch("/api/v1/orders?batch=reload&i=1", { headers: { Authorization: `Bearer ${token}` } }),
+  onReconnected: () => fetch("/api/v1/orders", { headers: { Authorization: `Bearer ${token}`, "X-Correlation-ID": probeId("reload", 1) } }),
 });

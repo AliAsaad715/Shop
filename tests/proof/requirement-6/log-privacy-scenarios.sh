@@ -13,7 +13,7 @@ privacy_request() {
     -H "Cookie: session=$PRIVACY_COOKIE" -H "X-Unknown-Secret: $PRIVACY_TOKEN" \
     -H 'Content-Type: application/json' -X "$method" --data "$body" \
     "$API$path?password=$TEST_PASSWORD&token=$PRIVACY_TOKEN&access_token=$PRIVACY_TOKEN&access_token=$PRIVACY_TOKEN&unknown=$PRIVACY_COOKIE")
-  [[ $status == "$expected" ]] || fail "Privacy case $name returned HTTP $status instead of $expected"
+  [[ $status =~ ^($expected)$ ]] || fail "Privacy case $name returned HTTP $status instead of $expected"
   if [[ $name != proxy_failure ]]; then
     [[ $(tr -d '\r' <"$WORK/privacy.headers" | awk 'tolower($1) == "x-correlation-id:" {print $2}') == "$cid" ]] || fail 'Privacy response lost correlation ID'
   fi
@@ -51,7 +51,8 @@ unset login_body validation_body order_body
 # Stop/start the same owned containers so all their earlier stdout/stderr is retained.
 mapfile -t privacy_api_ids < <(dc ps -q api1 api2 api3)
 dc stop api1 api2 api3 >"$RESULTS/privacy-api-stop.txt" 2>&1
-privacy_request proxy_failure 502 /health '' "$PRIVACY_TOKEN" GET
+# A stopped address may refuse immediately (502) or time out (504), depending on the Docker network.
+privacy_request proxy_failure '502|504' /health '' "$PRIVACY_TOKEN" GET
 docker start "${privacy_api_ids[@]}" >"$RESULTS/privacy-api-start.txt"
 privacy_recovered() { [[ $(http "$API/health") == Healthy ]]; }
 wait_for 60 'API ingress healthy again after the proxy failure' privacy_recovered

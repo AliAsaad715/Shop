@@ -44,7 +44,33 @@ wait_for() {
 
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 seconds_since() { awk -v ns="$(($(date +%s%N) - $1))" 'BEGIN { printf "%.1f", ns / 1e9 }'; }
-access_log() { docker logs "$PROXY" 2>/dev/null; }
+# Encode only fixed test batch/result enums and a sequence number as a valid correlation ID.
+# Production logs retain no query arguments. Decode our own IDs only inside this proof's reader.
+probe_id() {
+  local batch result=${3:-0}
+  case $1 in before-api3) batch=1;; join) batch=2;; spread) batch=3;; once) batch=4;; ws) batch=5;; load) batch=6;; esac
+  printf '%08x%016x%08x' "$batch" "$2" "$result"
+}
+access_log() {
+  local line cid batch i result
+  while IFS= read -r line; do
+    if [[ $line =~ correlation=([0-9a-f]{32})$ ]]; then
+      cid=${BASH_REMATCH[1]}
+      case ${cid:0:8} in
+        00000001) batch=before-api3;; 00000002) batch=join;; 00000003) batch=spread;;
+        00000004) batch=once;; 00000005) batch=ws;; 00000006) batch=load;;
+        00000007) batch=connect;; 00000008) batch=state;; 00000009) batch=reload;;
+        *) printf '%s\n' "$line"; continue;;
+      esac
+      i=$((16#${cid:8:16}))
+      case ${cid:24:8} in 00000001) result=live;; 00000002) result=reconnecting;; 00000003) result=offline;; *) result=failed;; esac
+      # The proof reads this fixed-enum suffix; raw query values never enter it.
+      printf '%s probe_batch=%s probe_i=%s probe_result=%s\n' "$line" "$batch" "$i" "$result"
+    else
+      printf '%s\n' "$line"
+    fi
+  done < <(docker logs "$PROXY" 2>/dev/null)
+}
 error_log() { docker logs "$PROXY" 2>&1 >/dev/null; }
 
 BROWSER="" PROFILE=""
@@ -98,7 +124,7 @@ learn_addresses() {
 # "i|instances" for each access-log line of a batch: the request's i, and every instance it went to, in order
 answered_by() {
   local i addresses names address
-  access_log | grep -F "batch=$1&" | sed -nE 's/.*[?&]i=([0-9]+)[& ].* upstream=(.*) upstream_status=.*/\1|\2/p' |
+  access_log | grep -F "probe_batch=$1 " | sed -nE 's/.* upstream=(.*) upstream_status=.* probe_i=([0-9]+) .*/\2|\1/p' |
     while IFS='|' read -r i addresses; do
       names=""
       for address in ${addresses//,/ }; do names+="${NAME[$address]:-$address} then "; done
@@ -112,7 +138,7 @@ count_by_instance() {
 
 requests() { # requests <batch> <count>
   local i
-  for i in $(seq 1 "$2"); do code "$NGINX/health?batch=$1&i=$i" >/dev/null; done
+  for i in $(seq 1 "$2"); do code -H "X-Correlation-ID: $(probe_id "$1" "$i")" "$NGINX/health" >/dev/null; done
 }
 
 for tool in docker dotnet curl jq; do command -v "$tool" >/dev/null || fail "$tool is missing"; done
@@ -181,7 +207,7 @@ listened=$(date +%s%N)
 i=0
 api3_answered() {
   i=$((i + 1))
-  code "$NGINX/health?batch=join&i=$i" >/dev/null
+  code -H "X-Correlation-ID: $(probe_id join "$i")" "$NGINX/health" >/dev/null
   answered_by join | grep -q '|api3$'
 }
 wait_for "Nginx to send api3 a request" 30 api3_answered
@@ -193,10 +219,10 @@ step "3. least_conn spreads requests over the three instances; each request is l
 requests spread 300
 say "300 requests one after another: $(count_by_instance spread)"
 marker=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
-code "$NGINX/health?batch=once&i=1&marker=$marker" >/dev/null
+code -H "X-Correlation-ID: $(probe_id once 1)" "$NGINX/health?marker=$marker" >/dev/null
 sleep 1
-say "access-log lines for one request: $(access_log | grep -c "$marker" || true)"
-say "a line: $(access_log | grep "$marker" | tail -n 1)"
+say "access-log lines for one request: $(access_log | grep -c "probe_batch=once " || true)"
+say "a line: $(access_log | grep "probe_batch=once " | tail -n 1)"
 
 step "4. Headers: Host keeps the port; no Nginx version"
 say "OpenAPI servers through Nginx: $(curl -s "$NGINX/openapi/v1.json" | jq -c .servers)"
@@ -219,15 +245,15 @@ say "5 MB image:   $(upload 5120)   (Nginx's answer, above client_max_body_size 
 
 step "6. WebSockets through /hubs/"
 websocket() { # the handshake a browser sends; prints the status line
-  curl -s -i --max-time "${2:-1}" -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  curl -s -i --max-time "${2:-1}" -H "X-Correlation-ID: ${3:-$(probe_id ws 0)}" -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$1" | head -n 1 | tr -d '\r' || true
 }
-for n in $(seq 1 6); do websocket "$NGINX/hubs/admin?batch=ws&i=$n&access_token=$token" 3 >"$WORK/ws$n.txt" & done
+for n in $(seq 1 6); do websocket "$NGINX/hubs/admin?access_token=$token" 3 "$(probe_id ws "$n")" >"$WORK/ws$n.txt" & done
 wait
 say "6 WebSockets open at once, without negotiating: $(cat "$WORK"/ws?.txt | sort | uniq -c | awk '{ $1 = $1 " x"; print }' | paste -sd ' ')"
 sleep 1
 say "the instances they reached: $(count_by_instance ws)"
-say "a line, token hidden: $(access_log | grep -F 'batch=ws&' | tail -n 1)"
+say "a line, query omitted: $(access_log | grep -F 'probe_batch=ws ' | tail -n 1)"
 negotiated=""
 for n in $(seq 1 10); do
   connection=$(curl -s -X POST -H "Authorization: Bearer $token" "$NGINX/hubs/admin/negotiate?negotiateVersion=1" |
@@ -243,7 +269,7 @@ started=$(date +%s%N)
   while (($(date +%s%N) - started < 34000000000)); do
     i=$((i + 1))
     sent=$(seconds_since "$started")
-    echo "$i $sent $(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 10 "$NGINX/health?batch=load&i=$i" ||
+    echo "$i $sent $(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 10 -H "X-Correlation-ID: $(probe_id load "$i")" "$NGINX/health" ||
       echo '000 10')"
     sleep 0.1
   done
@@ -310,15 +336,15 @@ else
     "$NGINX/app/checks/live.html#email=admin%40shop.local&password=Admin123%21" >/dev/null 2>&1 &
   BROWSER=$!
   since_browser() { access_log | tail -n +"$((lines_before + 1))"; }
-  page_live() { since_browser | grep -q 'batch=state&i=1&result=live'; }
+  page_live() { since_browser | grep -q 'probe_batch=state probe_i=1 probe_result=live'; }
   wait_for "the page's ten connections and its open one" 120 page_live
-  results=$(since_browser | grep -F 'batch=connect&' | sed -nE 's/.*result=([^ ]*) HTTP.*/\1/p')
+  results=$(since_browser | grep -F 'probe_batch=connect ' | sed -nE 's/.*probe_result=([^ ]*).*/\1/p')
   say "10 page loads with connectLive: $(grep -c '^live$' <<<"$results" || true) of 10 live;" \
     "negotiate requests: $(since_browser | grep -c '/negotiate' || true)"
 
   # Nothing outside shows which instance holds the page's WebSocket: Nginx 1.29.7 and later keep idle connections to
   # every instance open as well. So the instances stop one at a time, each started again, until the page notices
-  dropped() { since_browser | grep -q 'batch=state&i=2&'; }
+  dropped() { since_browser | grep -q 'probe_batch=state probe_i=2 '; }
   host=""
   for n in 1 2 3; do
     stopped_at=$(date +%s%N)
@@ -332,16 +358,16 @@ else
     wait_for "api$n to start again" 60 listening "$n" "$restart"
   done
   [[ -n $host ]] || fail "the page didn't notice any instance stopping"
-  settled() { since_browser | grep -q -E 'batch=state&i=3&|result=offline'; }
+  settled() { since_browser | grep -q -E 'probe_batch=state probe_i=3 |probe_result=offline'; }
   wait_for "the page to reconnect" 60 settled
   took=$(seconds_since "$stopped_at")
   # In the page's order (i): a report sent while an instance was stopping can reach the log after a later one
-  states=$(since_browser | sed -nE 's/.*batch=state&i=([0-9]+)&result=([^ ]*) HTTP.*/\1 \2/p' | sort -n | cut -d' ' -f2 |
+  states=$(since_browser | sed -nE 's/.*probe_batch=state probe_i=([0-9]+) probe_result=([^ ]*).*/\1 \2/p' | sort -n | cut -d' ' -f2 |
     paste -sd ' ')
   [[ $states == "live reconnecting live" ]] || fail "the page went: $states"
-  reloaded() { since_browser | grep -q -F 'batch=reload&'; }
+  reloaded() { since_browser | grep -q -F 'probe_batch=reload '; }
   wait_for "the page to reload its orders" 30 reloaded
-  reload=$(since_browser | grep -F 'batch=reload&' | sed -nE 's/.*" ([0-9]{3}) upstream=.*/\1/p' | tail -n 1)
+  reload=$(since_browser | grep -F 'probe_batch=reload ' | sed -nE 's/.*" ([0-9]{3}) upstream=.*/\1/p' | tail -n 1)
   say "stopping the instances one at a time: the page's WebSocket dropped when $host stopped"
   say "the page went $states, back within $took s of docker stop $host, through Nginx to another instance"
   say "then it reloaded its orders, as onReconnected does on the admin page: GET /api/v1/orders $reload"

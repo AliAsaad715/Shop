@@ -30,7 +30,7 @@ class LogPrivacyTests(unittest.TestCase):
                 self.event("api1", "HttpRequestCompleted", correlation_id=case["correlation_id"],
                            status_code=status, duration_ms=1.5, route=case["route"])
             self.lines.append('nginx-1 | 2026-12-02T10:00:00Z [date] 127.0.0.1 "' + case["method"] + ' '
-                              + case["route"] + ' HTTP/1.1" ' + str(status) + ' upstream=172.30.60.10:8080')
+                              + case["route"] + ' HTTP/1.1" ' + str(status) + ' upstream=172.30.60.10:8080 correlation=' + case["correlation_id"])
             if status == 500:
                 self.event("api1", "RequestFailed", correlation_id=case["correlation_id"],
                            exception_type="Npgsql.PostgresException", error_code="P0001")
@@ -110,6 +110,14 @@ class LogPrivacyTests(unittest.TestCase):
 
     def test_missing_or_wrong_status_case_cannot_pass(self):
         self.cases.pop()
+        with self.assertRaises(ValueError):
+            self.scan()
+
+    def test_proxy_timeout_is_a_valid_upstream_failure_but_success_is_not(self):
+        self.cases[-1]["status"] = 504
+        self.lines = [line.replace('HTTP/1.1" 502 ', 'HTTP/1.1" 504 ') for line in self.lines]
+        self.assertEqual("passed", self.scan()["status"])
+        self.cases[-1]["status"] = 200
         with self.assertRaises(ValueError):
             self.scan()
 
