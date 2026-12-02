@@ -11,12 +11,15 @@ internal sealed class OutboxMessage
 
     private OutboxMessage() { }
 
-    public OutboxMessage(string type, string payload, DateTimeOffset occurredAt)
+    public OutboxMessage(string type, string payload, DateTimeOffset occurredAt, string? correlationId = null)
     {
         Id = Guid.CreateVersion7();
         Type = type;
         Payload = payload;
         OccurredAt = occurredAt;
+        CorrelationId = Shop.SharedKernel.Diagnostics.CorrelationId.TryNormalize(correlationId, out var normalized)
+            ? normalized : Shop.SharedKernel.Diagnostics.CorrelationId.Create();
+        CorrelationOrigin = normalized is null ? "background" : "request";
     }
 
     /// <summary>Also the RabbitMQ message ID, so a consumer can spot a message it received twice.</summary>
@@ -30,6 +33,17 @@ internal sealed class OutboxMessage
     /// added); that copy is the body RabbitMQ delivers.
     /// </summary>
     public string Payload { get; private set; } = string.Empty;
+
+    // Nullable for rows written by an older deployment. Metadata never changes the event JSON contract.
+    public string? CorrelationId { get; private set; }
+    public string? CorrelationOrigin { get; private set; }
+
+    internal void EnsureCorrelation()
+    {
+        if (CorrelationId is not null) return;
+        CorrelationId = Id.ToString("N");
+        CorrelationOrigin = "legacy_outbox";
+    }
 
     public DateTimeOffset OccurredAt { get; private set; }
 

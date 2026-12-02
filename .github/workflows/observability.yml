@@ -11,6 +11,13 @@ on:
       - src/Shop.Api/Shop.Api.csproj
       - src/Shop.Api/Dockerfile
       - src/Shop.SharedKernel/Diagnostics/**
+      - src/Shop.Messaging/**
+      - src/Modules/Orders/Shop.Modules.Orders/**
+      - tests/Shop.Messaging.IntegrationTests/**
+      - tests/Shop.Modules.Orders.IntegrationTests/**
+      - tests/Shop.Modules.Orders.UnitTests/**
+      - tests/Shop.Modules.Notifications.IntegrationTests/**
+      - tests/Shop.Api.IntegrationTests/**
       - src/Modules/Products/Shop.Modules.Products/Inventory/**
       - src/Shop.Worker/**
       - tests/Shop.Modules.Products.UnitTests/**
@@ -25,7 +32,7 @@ permissions:
   contents: read
 
 jobs:
-  collection:
+  collection-and-dashboard:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -42,18 +49,53 @@ jobs:
         run: |
           bash -n tests/proof/requirement-6/collection-checks.sh
           bash -n tests/proof/requirement-6/baseline-checks.sh
+          bash -n tests/proof/requirement-6/dashboard-checks.sh
+          bash -n tests/proof/requirement-6/dashboard-scenarios.sh
           bash -n tests/proof/requirement-5/compose-checks.sh
           bash -n tests/proof/requirement-5/scalability-checks.sh
-      - name: Real targets, zero queue, replica recovery and durable history
-        run: bash tests/proof/requirement-6/collection-checks.sh
+      - name: Real targets, queue, recovery, durable history and provisioned Grafana queries
+        run: bash tests/proof/requirement-6/dashboard-checks.sh
       - name: Validate actual application JSON logs
-        run: python3 tests/proof/requirement-6/check-json-logs.py artifacts/requirement-6/r6-03
+        run: python3 tests/proof/requirement-6/check-json-logs.py artifacts/requirement-6/r6-07
       - name: Upload evidence including failed runs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: requirement-6-collection
-          path: artifacts/requirement-6/r6-03/
+          name: requirement-6-dashboard
+          path: artifacts/requirement-6/r6-07/
+          retention-days: 14
+
+  outbox-correlation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Envelope and structured log contracts
+        run: |
+          dotnet test tests/Shop.Modules.Orders.UnitTests -m:1 -nr:false
+          dotnet test tests/Shop.Api.IntegrationTests -m:1 -nr:false --filter FullyQualifiedName~JsonLoggingTests
+      - name: Shell syntax
+        run: |
+          bash -n tests/proof/requirement-6/outbox-correlation-checks.sh
+          bash -n tests/proof/requirement-6/outbox-correlation-scenarios.sh
+      - name: Real HTTP to Go, committed outbox, broker outage and worker completion
+        run: bash tests/proof/requirement-6/outbox-correlation-checks.sh
+      - name: Validate actual application JSON
+        run: python3 tests/proof/requirement-6/check-json-logs.py --include-inventory artifacts/requirement-6/r6-06
+      - name: Upload correlation evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: requirement-6-outbox-correlation
+          path: artifacts/requirement-6/r6-06/
           retention-days: 14
 
   grpc-correlation:

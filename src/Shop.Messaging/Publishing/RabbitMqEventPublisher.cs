@@ -108,9 +108,12 @@ internal sealed class RabbitMqEventPublisher(
         CancellationToken cancellationToken)
     {
         // A fresh properties object per physical publish: confirm tracking may add its own headers.
+        var correlation = MessageCorrelation.Resolve(message.CorrelationId, message.MessageId, message.CorrelationOrigin);
         var properties = new BasicProperties
         {
             MessageId = message.MessageId.ToString(),
+            CorrelationId = correlation.Id,
+            Headers = new Dictionary<string, object?> { [MessageCorrelation.OriginHeader] = correlation.Origin },
             Type = message.RoutingKey,
             ContentType = JsonContentType,
             // Written to disk, so the message survives a broker restart

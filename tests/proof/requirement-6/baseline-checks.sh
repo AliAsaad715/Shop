@@ -8,6 +8,7 @@ ROOT=$PWD
 CORRELATION_PROOF=${R6_GRPC_CORRELATION_PROOF:-false}
 PROOF_ID=r6-01
 [[ $CORRELATION_PROOF != true ]] || PROOF_ID=r6-05
+[[ ${R6_OUTBOX_CORRELATION_PROOF:-false} != true ]] || PROOF_ID=r6-06
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
 PROJECT="shop-$PROOF_ID-${RUN_ID,,}"
 RESULTS_ROOT=${RESULTS_DIR:-"$ROOT/artifacts/requirement-6/$PROOF_ID"}
@@ -167,6 +168,7 @@ export SHOP_NETWORK_SUBNET=${BASELINE_NETWORK_SUBNET:-172.30.60.0/24}
 export JWT_SIGNING_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images
 export S3_SECRET_KEY="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+export GRAFANA_PORT=0
 export API_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
 export PROMETHEUS_PORT=0
 export MAILPIT_UI_PORT=0 MAILPIT_SMTP_PORT=0 EMAIL_PROVIDER=Mailpit EMAIL_FROM='Shop <orders@shop.local>'
@@ -426,5 +428,8 @@ passed 'one HTTP order reserved stock, published its outbox event and reached th
 passed 'email queue and DLQ empty after delivery'
 if [[ $CORRELATION_PROOF == true ]]; then
   source "$ROOT/tests/proof/requirement-6/grpc-correlation-scenarios.sh"
+fi
+if [[ ${R6_OUTBOX_CORRELATION_PROOF:-false} == true ]]; then
+  source "$ROOT/tests/proof/requirement-6/outbox-correlation-scenarios.sh"
 fi
 STATUS=passed REASON="All ${PROOF_ID^^} baseline checks passed" STAGE=complete

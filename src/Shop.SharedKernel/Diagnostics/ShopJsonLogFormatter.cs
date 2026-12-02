@@ -42,6 +42,9 @@ public sealed class ShopJsonLogFormatter(string service, string instance) : ITex
         };
         if (source is { Length: > 0 and <= 256 }) fields["source"] = source;
         if (id != 0) fields["event_id"] = id;
+        if (Text(logEvent, "correlation_origin") is { } origin &&
+            origin is "request" or "background" or "legacy_outbox" or "legacy_message" or "generated")
+            fields["correlation_origin"] = origin;
         // Existing R5 trusted-proxy audit fields: parse their types instead of printing headers or scope text.
         if (IPAddress.TryParse(Text(logEvent, "ClientIp"), out var address)) fields["client_ip"] = address.ToString();
         if (Text(logEvent, "TraceId") is { } trace &&

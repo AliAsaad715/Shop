@@ -1,0 +1,252 @@
+{
+  "uid": "shop-r6-monitoring",
+  "title": "Shop - Monitoring and Observability",
+  "description": "Requirement 6: per-replica traffic and latency, server errors and broker-owned email backlog.",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "timezone": "utc",
+  "refresh": "15s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "tags": [
+    "shop",
+    "requirement-6"
+  ],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Requests per replica - last 5 minutes",
+      "type": "timeseries",
+      "description": "Completed API requests in a moving five-minute window. Prometheus estimates between scrapes; compare with k6 X-Instance counts. /health and /metrics are excluded.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "shop-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "N/A",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (replica) (increase(shop_api_requests_total{job=\"shop-api\"}[5m]))",
+          "legendFormat": "{{replica}}",
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Response time p95 per replica",
+      "type": "timeseries",
+      "description": "Classic histogram p95 in seconds over five minutes, including order writes. No observations are shown as N/A.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "shop-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "N/A",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (replica, le) (rate(shop_api_request_duration_seconds_bucket{job=\"shop-api\"}[5m])))",
+          "legendFormat": "{{replica}}",
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "API server errors - percent",
+      "type": "stat",
+      "description": "5xx divided by all completed API requests. 4xx count in the denominator only. Zero traffic is undefined and displayed as N/A. Nginx-only failures are outside this metric.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "shop-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "noValue": "N/A",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum(rate(shop_api_requests_total{job=\"shop-api\",status_class=\"5xx\"}[5m])) / sum(rate(shop_api_requests_total{job=\"shop-api\"}[5m]))",
+          "legendFormat": "5xx / all completed API requests",
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Email queue - ready and in flight",
+      "type": "timeseries",
+      "description": "Broker-owned named queue in the default vhost. Ready + Unacked = total depth. Both series exist at zero; a missing series is not silently replaced with zero.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "shop-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "N/A",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_detailed_queue_messages_ready{queue=\"email.order-confirmation\",vhost=\"/\"}",
+          "legendFormat": "Ready",
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rabbitmq_detailed_queue_messages_unacked{queue=\"email.order-confirmation\",vhost=\"/\"}",
+          "legendFormat": "Unacked",
+          "range": true,
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "shop-prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}

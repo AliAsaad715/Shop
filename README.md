@@ -1510,6 +1510,22 @@ Requirement 3 benchmark. [ADR 0002](docs/adr/0002-least-connections-and-shared-s
 
 ## Verify
 
+### Requirement 6 correlation and dashboard (R6-06/R6-07)
+
+Order events retain their HTTP correlation ID in additive outbox metadata, both AMQP destinations and each email
+delivery's JSON scope. Legacy rows/messages receive stable, marked fallbacks; deduplication still uses MessageId.
+Run the explicit migrator before updated hosts. See [the correlation contract](docs/requirement-6/outbox-correlation.md).
+
+Compose also provisions Grafana from Git. Open http://localhost:3000/d/shop-r6-monitoring (demo admin /
+Shop-Grafana-Local-123!, configurable in .env). The localhost-only dashboard shows per-replica five-minute requests,
+p95 seconds, 5xx percent and ready/unacked email depth. No traffic shows N/A. No manual import is needed.
+See [dashboard startup and verification](docs/requirement-6/grafana-dashboard.md). This does not implement R6-08 alerts.
+
+```bash
+bash tests/proof/requirement-6/outbox-correlation-checks.sh
+bash tests/proof/requirement-6/dashboard-checks.sh
+```
+
 ```sh
 dotnet build Shop.slnx -m:1
 dotnet test Shop.slnx -m:1

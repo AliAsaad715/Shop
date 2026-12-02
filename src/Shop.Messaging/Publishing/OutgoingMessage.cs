@@ -9,4 +9,5 @@ namespace Shop.Messaging.Publishing;
 /// <param name="RoutingKey">The event's type, such as <see cref="ShopTopology.RoutingKeys.OrderPlaced"/>.</param>
 /// <param name="Body">The event as UTF-8 JSON.</param>
 /// <param name="OccurredAt">When the event happened, not when it was published.</param>
-public sealed record OutgoingMessage(Guid MessageId, string RoutingKey, ReadOnlyMemory<byte> Body, DateTimeOffset OccurredAt);
+public sealed record OutgoingMessage(Guid MessageId, string RoutingKey, ReadOnlyMemory<byte> Body, DateTimeOffset OccurredAt,
+    string? CorrelationId = null, string? CorrelationOrigin = null);

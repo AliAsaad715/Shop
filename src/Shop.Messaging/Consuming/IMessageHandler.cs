@@ -34,4 +34,5 @@ public enum MessageOutcome
 /// falls back to the routing key for older messages without a type.</param>
 /// <param name="Body">A copy of the body, so the handler may keep it.</param>
 /// <param name="FailedDeliveries">How many earlier deliveries of this message failed (<c>x-delivery-count</c>).</param>
-public sealed record ReceivedMessage(Guid? MessageId, string Type, ReadOnlyMemory<byte> Body, int FailedDeliveries);
+public sealed record ReceivedMessage(Guid? MessageId, string Type, ReadOnlyMemory<byte> Body, int FailedDeliveries,
+    string? CorrelationId = null, string? CorrelationOrigin = null);

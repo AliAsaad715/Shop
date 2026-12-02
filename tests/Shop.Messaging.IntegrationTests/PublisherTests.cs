@@ -71,6 +71,26 @@ public sealed class PublisherTests(RabbitMqFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CorrelationIsAnAmqpPropertyOnBothDestinationsAndDoesNotReplaceMessageId()
+    {
+        var connection = await _host.Services.GetRequiredService<RabbitMqConnection>().GetAsync(default);
+        await using var channel = await connection.CreateChannelAsync();
+        var liveQueue = await ShopTopology.DeclareLiveQueueAsync(channel, default);
+        var cid = Guid.NewGuid().ToString("N");
+        var message = RabbitMqFixture.Event(ShopTopology.RoutingKeys.OrderPlaced) with
+        { CorrelationId = cid.ToUpperInvariant(), CorrelationOrigin = "request" };
+        Assert.True(Assert.Single(await _publisher.PublishAsync([message], default)).Confirmed);
+        foreach (var queue in new[] { ShopTopology.EmailQueue, liveQueue })
+        {
+            var stored = await RabbitMqFixture.GetSoonAsync(channel, queue, autoAck: true);
+            Assert.Equal(cid, stored.BasicProperties.CorrelationId);
+            Assert.Equal(message.MessageId.ToString(), stored.BasicProperties.MessageId);
+            Assert.Equal("request", RabbitMqFixture.Header(stored.BasicProperties, MessageCorrelation.OriginHeader));
+            Assert.Equal(message.Body.ToArray(), stored.Body.ToArray());
+        }
+    }
+
+    [Fact]
     public async Task MissingEmailQueueFailsItsOrderWhileTheRestOfTheBatchIsConfirmed()
     {
         // As if someone deleted the email queue: order.placed must reach this exact queue. The next

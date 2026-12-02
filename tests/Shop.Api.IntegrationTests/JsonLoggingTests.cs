@@ -9,6 +9,22 @@ namespace Shop.Api.IntegrationTests;
 
 public sealed class JsonLoggingTests
 {
+    [Fact]
+    public void CorrelationOriginIsAllowlistedInsteadOfRenderingAnArbitraryAmqpHeader()
+    {
+        var capture = new JsonLogCapture("worker", "worker-1");
+        using var factory = LoggerFactory.Create(logging => logging.ClearProviders().AddProvider(capture.Provider()));
+        var logger = factory.CreateLogger("Shop.CorrelationTest");
+        foreach (var origin in new[] { "legacy_message", "fake-secret-origin" })
+        {
+            using var scope = logger.BeginScope(new Dictionary<string, object?> { ["correlation_origin"] = origin });
+            logger.LogInformation(ShopLogEvents.EmailCompleted, "Completed {Outcome}", "success");
+        }
+        Assert.Equal("legacy_message", capture.Events[0].GetProperty("correlation_origin").GetString());
+        Assert.False(capture.Events[1].TryGetProperty("correlation_origin", out _));
+        Assert.DoesNotContain("fake-secret-origin", string.Join('\n', capture.Lines));
+    }
+
     [Theory]
     [InlineData("api", "api1")]
     [InlineData("worker", "worker-container")]

@@ -11,7 +11,7 @@ import re
 CORE = set("timestamp level service instance event outcome correlation_id".split())
 ALLOWED = CORE | set(
     "source event_id method route status_code duration_ms error_code exception_type "
-    "order_id message_id attempt client_ip trace_id".split()
+    "order_id message_id attempt client_ip trace_id correlation_origin".split()
 )
 INVENTORY_ALLOWED = CORE | set("method code error_code order_id product_id duration_ms delay_ms grace_ms".split())
 PREFIX = re.compile(r"^(api[123]|worker|migrator|inventory)-\d+\s*\|\s*\S+Z\s+(.*)$")
@@ -42,6 +42,10 @@ def check(run: pathlib.Path, include_inventory: bool = False) -> dict:
         if cid is not None and (not isinstance(cid, str) or not re.fullmatch("[0-9a-f]{32}", cid) or int(cid, 16) == 0):
             raise ValueError(f"Invalid correlation ID at compose.log:{number}")
         expected_service = service if service in ("worker", "inventory") else "api"
+        if "correlation_origin" in event and event["correlation_origin"] not in (
+            "request", "background", "legacy_outbox", "legacy_message", "generated"
+        ):
+            raise ValueError(f"Invalid correlation origin at compose.log:{number}")
         if event["service"] != expected_service:
             raise ValueError(f"Incorrect service identity at compose.log:{number}")
         if not isinstance(event["instance"], str) or not event["instance"]:

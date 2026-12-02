@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using MimeKit;
 using Shop.Messaging;
@@ -33,6 +34,7 @@ public sealed class OrderConfirmationDeliveryTests(NotificationsFixture fixture,
     private IConnection _connection = null!;
     private IChannel _probe = null!;
     private HttpClient _management = null!;
+    private readonly WorkerJsonLogCapture _jsonLogs = new();
 
     public async Task InitializeAsync()
     {
@@ -309,6 +311,7 @@ public sealed class OrderConfirmationDeliveryTests(NotificationsFixture fixture,
             ["Email:Mailpit:Port"] = "1025",
         });
         builder.Services.AddLogging();
+        if (worker) builder.Logging.AddProvider(_jsonLogs.Provider());
         builder.Services.AddShopMessaging(clientName ?? $"confirmation-test-{Guid.NewGuid():N}");
         if (worker)
         {
@@ -330,6 +333,37 @@ public sealed class OrderConfirmationDeliveryTests(NotificationsFixture fixture,
         }
         return builder.Build();
     }
+
+    [Fact]
+    public Task EachDeliveryLogsItsOwnCorrelationAndReplayKeepsTheId() => RunAsync(async ct =>
+    {
+        var worker = await StartWorkerAsync(ct);
+        var cid = Guid.NewGuid().ToString("N");
+        var orders = Enumerable.Range(0, 3).Select(_ => NotificationsFixture.Order("correlation@shop.test")).ToArray();
+        var messages = orders.Select((order, index) => new OutgoingMessage(Guid.NewGuid(), ShopTopology.RoutingKeys.OrderPlaced,
+            JsonSerializer.SerializeToUtf8Bytes(order, new JsonSerializerOptions(JsonSerializerDefaults.Web)), order.PlacedAt,
+            index < 2 ? cid : Guid.NewGuid().ToString("N"), "request")).ToArray();
+        var publisher = _publisherHost.Services.GetRequiredService<IEventPublisher>();
+        Assert.All(await publisher.PublishAsync(messages, ct), result => Assert.True(result.Confirmed));
+        await WaitAsync(() => Task.FromResult(fixture.Sender.Sent.Count == 3), ct);
+        await worker.StopAsync(ct); // Includes inbox recording and ack.
+        worker = await StartWorkerAsync(ct);
+        Assert.All(await publisher.PublishAsync(messages, ct), result => Assert.True(result.Confirmed));
+        await WaitAsync(() => Task.FromResult(_jsonLogs.Events.Count(e => e.GetProperty("event").GetString() == "EmailDuplicateIgnored") == 3), ct);
+        await worker.StopAsync(ct);
+        Assert.Equal(3, fixture.Sender.Sent.Count);
+        foreach (var message in messages)
+        {
+            var events = _jsonLogs.Events.Where(e => e.GetProperty("event").GetString() is "EmailCompleted" or "EmailDuplicateIgnored")
+                .Where(e => e.GetProperty("message_id").GetString() == message.MessageId.ToString()).ToArray();
+            Assert.Equal(2, events.Length);
+            Assert.All(events, e =>
+            {
+                Assert.Equal(message.CorrelationId, e.GetProperty("correlation_id").GetString());
+                Assert.Equal("request", e.GetProperty("correlation_origin").GetString());
+            });
+        }
+    });
 
     private async Task<IHost> StartWorkerAsync(CancellationToken ct, ConfirmationGate? gate = null, string? clientName = null,
         IEmailSender? sender = null, uint expectedConsumers = 1)

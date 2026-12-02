@@ -243,6 +243,49 @@ public sealed class ConsumerTests(RabbitMqFixture fixture) : IAsyncLifetime
         return message;
     }
 
+    [Fact]
+    public async Task CorrelationSurvivesRedeliveryAndDlqReplayWithoutMixingTheFollowingDelivery()
+    {
+        _script.Outcome = _ => MessageOutcome.Retry;
+        var cid = Guid.NewGuid().ToString("N");
+        var message = new OutgoingMessage(Guid.NewGuid(), ShopTopology.RoutingKeys.OrderPlaced,
+            Encoding.UTF8.GetBytes("{}"), DateTimeOffset.UtcNow, cid, "request");
+        var publisher = _host.Services.GetRequiredService<IEventPublisher>();
+        Assert.True(Assert.Single(await publisher.PublishAsync([message], default)).Confirmed);
+        await WaitForDeadLettersAsync(1);
+        _script.Outcome = _ => MessageOutcome.Done;
+        await fixture.MoveDeadLettersBackAsync();
+        await RabbitMqFixture.WaitUntilAsync(() => _script.Received.Count == 6, "the replay delivery");
+        var next = message with { MessageId = Guid.NewGuid(), CorrelationId = Guid.NewGuid().ToString("N") };
+        Assert.True(Assert.Single(await publisher.PublishAsync([next], default)).Confirmed);
+        await RabbitMqFixture.WaitUntilAsync(() => _script.Received.Count == 7, "the next delivery");
+        await _host.StopAsync();
+        Assert.All(_script.Received.Take(6), received =>
+        {
+            Assert.Equal(cid, received.CorrelationId);
+            Assert.Equal("request", received.CorrelationOrigin);
+            Assert.Equal(message.MessageId, received.MessageId);
+        });
+        Assert.Equal(next.CorrelationId, _script.Received.Last().CorrelationId);
+    }
+
+    [Fact]
+    public async Task AnOldWireMessageWithoutMetadataHasAStableMarkedFallbackOnRedelivery()
+    {
+        _script.Outcome = received => received.FailedDeliveries == 0 ? MessageOutcome.Retry : MessageOutcome.Done;
+        var id = Guid.NewGuid();
+        await fixture.Probe.BasicPublishAsync(ShopTopology.DefaultExchange, ShopTopology.EmailQueue, mandatory: true,
+            new BasicProperties { MessageId = id.ToString(), Type = ShopTopology.RoutingKeys.OrderPlaced },
+            Encoding.UTF8.GetBytes("{}"));
+        await RabbitMqFixture.WaitUntilAsync(() => _script.Received.Count == 2, "legacy redelivery");
+        await _host.StopAsync();
+        Assert.All(_script.Received, received =>
+        {
+            Assert.Equal(id.ToString("N"), received.CorrelationId);
+            Assert.Equal("legacy_message", received.CorrelationOrigin);
+        });
+    }
+
     private Task WaitForDeadLettersAsync(uint count) => RabbitMqFixture.WaitUntilAsync(
         async () => await fixture.CountAsync(ShopTopology.EmailDeadLetterQueue) == count, $"{count} message(s) in the DLQ");
 

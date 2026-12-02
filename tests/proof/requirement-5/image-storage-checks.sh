@@ -2,6 +2,7 @@
 # R5-07: run `before` on the parent commit, then `after` on this feature. All resources are disposable;
 # neither the normal Shop project nor its volumes are touched. Requires Docker, dotnet, curl, jq and sha256sum.
 set -euo pipefail
+export GRAFANA_PORT=0
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export LC_ALL=C
 MODE=${1:-after}

@@ -16,6 +16,7 @@ export JWT_SIGNING_KEY="$(head -c 32 /dev/urandom | base64)"
 # Share fresh disposable credentials between the object store and its clients (R5-07).
 export S3_ACCESS_KEY=proof S3_BUCKET=shop-images
 export S3_SECRET_KEY="$(head -c 32 /dev/urandom | base64)"
+export GRAFANA_PORT=0
 export API_PORT=0 POSTGRES_PORT=0 REPLICA_PORT=0 REDIS_PORT=0 RABBITMQ_PORT=0 RABBITMQ_UI_PORT=0
 export MAILPIT_UI_PORT=0 MAILPIT_SMTP_PORT=0 EMAIL_PROVIDER=Mailpit
 export PROMETHEUS_PORT=0
